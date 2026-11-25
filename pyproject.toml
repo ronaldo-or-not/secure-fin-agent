@@ -1,0 +1,56 @@
+[project]
+name = "secure-fin-agent"
+version = "0.1.0"
+description = "폐쇄망에서 동작하는 금융·세무 전문 지식 AI Agent"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "python-dotenv>=1.0",
+  "pymupdf>=1.24",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+  "python-pptx>=0.6.23",
+  "pytesseract>=0.3.10",
+  "kiwipiepy>=0.18",
+  "rank-bm25>=0.2.2",
+  "sentence-transformers>=3.0",
+  "torch>=2.3",
+  "qdrant-client>=1.10",
+  "mcp>=1.2",
+]
+
+[project.optional-dependencies]
+agent = ["langgraph>=0.2"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/secure_fin_agent"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "services/fin_service"]
+testpaths = ["tests", "services/fin_service/tests"]
+
+# Mac의 Docker(ARM 리눅스)에서는 CUDA 없는 CPU 전용 PyTorch로 이미지 용량을 줄인다.
+# GPU 서버(x86 리눅스)는 기본 PyPI의 CUDA 빌드를 쓴다.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["src", "services/fin_service"]

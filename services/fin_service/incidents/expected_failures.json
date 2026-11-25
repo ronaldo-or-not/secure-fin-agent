@@ -1,0 +1,70 @@
+{
+  "01": [
+    "services/fin_service/tests/test_api.py::test_vat_endpoint",
+    "services/fin_service/tests/test_api.py::test_vat_from_total_endpoint",
+    "services/fin_service/tests/test_tax.py::test_vat_from_supply[10-1]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_supply[1000000-100000]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_supply[12345-1234]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_total[10000-9091-909]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_total[11000-10000-1000]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_total[1100000-1000000-100000]"
+  ],
+  "02": [
+    "services/fin_service/tests/test_api.py::test_vat_endpoint",
+    "services/fin_service/tests/test_tax.py::test_floor_won[0.5-0]",
+    "services/fin_service/tests/test_tax.py::test_floor_won[1234.99-1234]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_supply[12345-1234]",
+    "services/fin_service/tests/test_tax.py::test_vat_from_supply[9-0]"
+  ],
+  "03": [
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_exact_total_allowed",
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_exceeded",
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_is_per_account",
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_not_reset_at_utc_midnight",
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_resets_at_kst_midnight",
+    "services/fin_service/tests/test_transfer.py::test_overseas_counts_toward_daily_limit",
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate_does_not_count",
+    "services/fin_service/tests/test_transfer.py::test_per_transfer_limit_exact_amount_allowed",
+    "services/fin_service/tests/test_transfer.py::test_rejected_transfer_does_not_count"
+  ],
+  "04": [
+    "services/fin_service/tests/test_api.py::test_filing_deadline_endpoint",
+    "services/fin_service/tests/test_tax.py::test_corporate_filing_deadline[fy_end2-deadline2]",
+    "services/fin_service/tests/test_tax.py::test_corporate_filing_deadline[fy_end4-deadline4]",
+    "services/fin_service/tests/test_tax.py::test_corporate_filing_deadline[fy_end5-deadline5]",
+    "services/fin_service/tests/test_tax.py::test_corporate_filing_deadline[fy_end6-deadline6]"
+  ],
+  "05": [
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate[data5]"
+  ],
+  "06": [
+    "services/fin_service/tests/test_transfer.py::test_overseas_exact_cent_boundary"
+  ],
+  "07": [
+    "services/fin_service/tests/test_api.py::test_transfer_endpoint",
+    "services/fin_service/tests/test_transfer.py::test_free_quota_resets_next_month",
+    "services/fin_service/tests/test_transfer.py::test_interbank_free_quota_then_fee",
+    "services/fin_service/tests/test_transfer.py::test_same_bank_transfers_do_not_use_free_quota"
+  ],
+  "08": [
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_not_reset_at_utc_midnight",
+    "services/fin_service/tests/test_transfer.py::test_daily_limit_resets_at_kst_midnight",
+    "services/fin_service/tests/test_transfer.py::test_free_quota_resets_next_month"
+  ],
+  "09": [
+    "services/fin_service/tests/test_api.py::test_rejects_non_positive_amount"
+  ],
+  "10": [
+    "services/fin_service/tests/test_logging.py::test_transfer_log_never_contains_full_account"
+  ],
+  "11": [
+    "services/fin_service/tests/test_api.py::test_fx_unavailable_is_503_with_warning_alert",
+    "services/fin_service/tests/test_transfer.py::test_missing_source_is_excluded_not_zero",
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate[data0]",
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate[data1]",
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate[data2]",
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate[data3]",
+    "services/fin_service/tests/test_transfer.py::test_overseas_invalid_rate_does_not_count",
+    "services/fin_service/tests/test_transfer.py::test_single_valid_source_is_rejected"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "_note": "샘플 값. provider_* 는 가상의 고시 기관. Day 4에 수집망에서 받은 FRED 데이터로 USD의 fred 값을 교체",
+  "USD": {
+    "unit": 1,
+    "decimals": 2,
+    "sources": {"fred": "1385.20", "provider_b": "1386.00", "provider_c": "1384.80"}
+  },
+  "JPY": {
+    "unit": 100,
+    "decimals": 0,
+    "sources": {"provider_a": "934.10", "provider_b": "933.80"}
+  }
+}

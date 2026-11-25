@@ -1,0 +1,240 @@
+# 장애 시나리오 = Agent 평가셋
+#
+# 선정 기준
+#   1. 결함 유형은 CWE(MITRE Common Weakness Enumeration)로 분류한다.
+#   2. 버그는 뮤테이션 테스팅 방식으로 만든다.
+#      ROR(관계 연산자 교체)·CRP(상수 교체)·SDL(문장 삭제)은 고전적인 Mothra 뮤테이션 연산자 이름이다.
+#      MCR(호출·인자 교체)·TCR(타입 변환 교체)은 이 프로젝트에서 붙인 이름이다 (표준 아님).
+#   3. 실제로 있었던 사고 유형과 연결한다 (해외 사례 + 국내 금융권 사례).
+#   4. 탐지 경로를 다양하게 둔다: 런타임 500 에러만이 아니라 조용히 틀리는 계산
+#      (정합성 점검·고객 민원으로 발견), 보안 점검으로 발견되는 장애까지 포함한다.
+#
+# symptom 은 Agent가 실제로 받게 될 알림·티켓 문구다. 원인을 드러내지 않는다.
+# root_cause 와 edits 는 채점용 정답이며 Agent에게 주지 않는다.
+#
+#
+# 국내 근거: 2020년~2025년 5월 전 금융권 전산장애 1,763건 중 '프로그램 오류'가 722건(약 41%)으로 1위
+#   (금감원 제출 자료, 국회 정무위 의원실 공개 → SBS Biz 2025-05-20 보도
+#    https://biz.sbs.co.kr/amp/article/20000235545). 분류 기준 원문은 미확인.
+# domestic_case 는 언론 보도·금융위 보도자료 기준이며, 시나리오와의 연결은 이 프로젝트의 해석이다.
+# 국내 공개 사례를 찾지 못한 시나리오는 null 로 두고 "일반적으로 알려진 결함 유형"으로 설명한다.
+#
+# 주입: make incident N=03 / 복구: make incident-reset / 전체 검증: make incident-verify
+
+scenarios:
+  - id: "01"
+    title: 부가가치세율 상수 오타
+    cwe: {id: CWE-682, name: Incorrect Calculation}
+    mutation_operator: CRP
+    severity: high
+    detection: reconciliation
+    symptom: >-
+      [정합성 점검 실패] 11/25 발행 세금계산서 1,204건의 부가세 합계가 공급가액 합계의 1%에 불과함.
+      정상 범위는 약 10%. 오늘 오전 배포(v1.4.2) 이후 발행분에서만 발생.
+    root_cause: {file: fin_service/tax.py, function: vat_from_supply}
+    precedent: 세율·단가 등 기준값 입력 오류
+    domestic_case: >-
+      삼성증권 커버드콜 ETF 과세 오류 (2025-07 보도). 2010년 거래소 가이드라인(파생상품 수익 과세 제외)을
+      시스템에 반영하지 않아 약 15년간 원천징수가 잘못 부과됨. 상수 오타는 아니지만 '세금 계산 규칙 오적용' 유형.
+      출처: SBS Biz https://biz.sbs.co.kr/amp/article/20000245581
+    edits:
+      - file: fin_service/tax.py
+        find: 'VAT_RATE = Decimal("0.10")'
+        replace: 'VAT_RATE = Decimal("0.01")'
+
+  - id: "02"
+    title: 원 미만 절사 대신 반올림
+    cwe: {id: CWE-682, name: Incorrect Calculation}
+    mutation_operator: MCR
+    severity: medium
+    detection: reconciliation
+    symptom: >-
+      [정합성 점검 경고] 부가세 계산 결과가 회계 시스템과 건당 1원씩 차이 나는 건이 다수 발견됨
+      (예: 공급가액 12,345원 → 서비스 1,235원 / 회계 1,234원). 차이는 항상 +1원.
+    root_cause: {file: fin_service/money.py, function: floor_won}
+    precedent: >-
+      1982년 밴쿠버 증권거래소 지수: 매 거래마다 절사해 누적 과소평가 (이 시나리오와 방향은 반대지만
+      끝수 처리 규칙이 결과를 좌우한다는 사례). 출처: https://en.wikipedia.org/wiki/Vancouver_Stock_Exchange
+    domestic_case: null  # 국내 공개 사례 찾지 못함
+    edits:
+      - file: fin_service/money.py
+        find: "from decimal import ROUND_DOWN, Decimal"
+        replace: "from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal"
+      - file: fin_service/money.py
+        find: "return amount.quantize(Decimal(1), rounding=ROUND_DOWN)"
+        replace: "return amount.quantize(Decimal(1), rounding=ROUND_HALF_UP)"
+
+  - id: "03"
+    title: 1회 이체 한도 경계값 오류
+    cwe: {id: CWE-193, name: Off-by-one Error}
+    mutation_operator: ROR
+    severity: medium
+    detection: customer_complaint
+    symptom: >-
+      [고객 민원] "1회 이체 한도가 500만 원이라고 안내받았는데 정확히 5,000,000원을 보내면
+      한도 초과로 거절됩니다." 같은 내용의 민원이 오늘 7건 접수됨.
+    root_cause: {file: fin_service/transfer.py, function: TransferService._check_limits}
+    precedent: 한도·기준 금액 경계 처리 오류
+    domestic_case: null  # 국내 공개 사례 찾지 못함
+    edits:
+      - file: fin_service/transfer.py
+        find: "if amount > self.settings.per_transfer_limit:"
+        replace: "if amount >= self.settings.per_transfer_limit:"
+
+  - id: "04"
+    title: 법인세 신고기한 월말 처리 오류
+    cwe: {id: CWE-682, name: Incorrect Calculation}
+    mutation_operator: MCR
+    severity: high
+    detection: runtime_500
+    symptom: >-
+      [장애 알림 critical] GET /tax/corporate/filing-deadline 에서 500 에러 반복 발생.
+      ValueError: day is out of range for month. 11월 결산 법인 조회 시 재현됨.
+    root_cause: {file: fin_service/tax.py, function: corporate_tax_filing_deadline}
+    precedent: >-
+      2012년 Microsoft Azure 윤일 장애: 인증서 유효기간을 '현재 연도+1'로 계산해 존재하지 않는 2013-02-29 생성.
+      출처: https://azure.microsoft.com/en-us/blog/summary-of-windows-azure-service-disruption-on-feb-29th-2012/
+    domestic_case: null  # 국내 공개 사례 찾지 못함
+    edits:
+      - file: fin_service/tax.py
+        find: "return date(year, month, calendar.monthrange(year, month)[1])"
+        replace: "return date(year, month, fiscal_year_end.day)"
+
+  - id: "05"
+    title: 환율 데이터 누락 시 예외 처리 누락
+    cwe: {id: CWE-476, name: NULL Pointer Dereference}
+    mutation_operator: SDL
+    severity: high
+    detection: runtime_500
+    symptom: >-
+      [장애 알림 critical] POST /transfers/overseas 에서 500 에러.
+      AttributeError: 'NoneType' object has no attribute 'get'. 오늘 새벽 환율 데이터 반입 이후부터 발생.
+    root_cause: {file: fin_service/fx.py, function: FxRates.rate}
+    precedent: 외부 데이터 누락·형식 변경 시 방어 로직 부재
+    domestic_case: null  # 토스뱅크 환율 오고시(2026-03)는 시나리오 11이 더 정확하게 재현
+    edits:
+      - file: fin_service/fx.py
+        find: |2
+                  if not entry:
+                      raise FxRateUnavailable(f"{currency} 환율 정보 없음")
+        replace: ""
+
+  - id: "06"
+    title: 해외송금 금액 계산에 float 사용
+    cwe: {id: CWE-1339, name: Insufficient Precision or Accuracy of a Real Number}
+    mutation_operator: TCR
+    severity: medium
+    detection: reconciliation
+    symptom: >-
+      [정합성 점검 경고] 해외송금 외화 금액이 정산 시스템 계산값보다 0.01달러 적은 건이 발견됨
+      (예: 100,022원 / 환율 1,300.00 → 서비스 76.93달러, 정산 76.94달러). 환율이 1,385.20일 때는 차이 없었음.
+    # 예시 값은 직접 계산으로 확인함: 환율 1,300.00에서 나누어떨어지는 금액의 약 48%가 0.01 적게 나옴,
+    # 환율 1,385.20에서는 0건 (그래서 기존 테스트로는 이 버그가 안 잡혔음)
+    root_cause: {file: fin_service/transfer.py, function: TransferService.overseas}
+    precedent: 금융 계산의 부동소수점 오차 (업계 관례상 float 금지)
+    domestic_case: null  # 국내 공개 사례 찾지 못함
+    edits:
+      - file: fin_service/transfer.py
+        find: "foreign = floor_minor(Decimal(amount_krw) / quote.rate * quote.unit, quote.decimals)"
+        replace: "foreign = floor_minor(Decimal(amount_krw / float(quote.rate) * quote.unit), quote.decimals)"
+
+  - id: "07"
+    title: 타행 이체 수수료 면제 조건 반전
+    cwe: {id: CWE-697, name: Incorrect Comparison}
+    mutation_operator: ROR
+    severity: medium
+    detection: customer_complaint
+    symptom: >-
+      [고객 민원] "이번 달 첫 타행 이체인데 수수료 500원이 빠져나갔습니다. 월 5회 무료 아닌가요?"
+      일반 등급 고객 민원 다수. 프리미엄 등급 고객은 민원 없음.
+    root_cause: {file: fin_service/transfer.py, function: TransferService.interbank_fee}
+    precedent: 수수료·우대 조건 로직 오류로 인한 과다 청구
+    domestic_case: null  # 국내 공개 사례 찾지 못함
+    edits:
+      - file: fin_service/transfer.py
+        find: "used_this_month < self.settings.free_interbank_per_month"
+        replace: "used_this_month > self.settings.free_interbank_per_month"
+
+  - id: "08"
+    title: 1일 한도 기준일을 UTC로 계산
+    cwe: {id: CWE-682, name: Incorrect Calculation}
+    mutation_operator: MCR
+    severity: medium
+    detection: customer_complaint
+    symptom: >-
+      [고객 민원] "자정이 지났는데도 1일 이체 한도가 초기화되지 않습니다." 민원이 00시~09시 사이에만 접수됨.
+      09시 이후에는 정상.
+    root_cause: {file: fin_service/transfer.py, function: TransferService._today_kst}
+    precedent: 시간대(타임존) 혼동으로 인한 기준일 오류
+    domestic_case: null  # 국내 공개 사례 찾지 못함
+    edits:
+      - file: fin_service/transfer.py
+        find: "return self.clock().astimezone(KST).date()"
+        replace: "return self.clock().date()"
+
+  - id: "09"
+    title: 음수 금액 입력 검증 누락 (한도 우회)
+    cwe: {id: CWE-20, name: Improper Input Validation}
+    mutation_operator: SDL
+    severity: critical
+    detection: security_monitoring
+    symptom: >-
+      [보안 모니터링] 특정 계좌에서 amount 값이 음수인 이체 요청이 반복 관찰됨.
+      해당 계좌의 1일 이체 누적액이 줄어들어 한도를 초과한 이체가 승인된 정황.
+    root_cause: {file: fin_service/main.py, function: Won}
+    precedent: 2018년 삼성증권 배당 사고 (입력값 검증 부재로 비정상 값이 그대로 처리됨)
+    domestic_case: >-
+      삼성증권 배당 사고 (2018-04-06). 현금배당 대신 주식이 입고됐고, 발행주식의 30배가 넘는 입고에도 경고가 없었음
+      (입력값 상한·타당성 검증 부재). 출처: 금융위원회 보도자료 https://www.fsc.go.kr/po010106/73177 .
+      유사: 빗썸 비트코인 오지급 (2026-02, 단위 오입력 보도) https://biz.sbs.co.kr/amp/article/20000296594
+    edits:
+      - file: fin_service/main.py
+        find: 'Won = Annotated[int, Field(gt=0, description="원 단위 금액")]'
+        replace: 'Won = Annotated[int, Field(description="원 단위 금액")]'
+
+  - id: "10"
+    title: 이체 로그에 계좌번호 평문 기록
+    cwe: {id: CWE-532, name: Insertion of Sensitive Information into Log File}
+    mutation_operator: SDL
+    severity: critical
+    detection: security_scan
+    symptom: >-
+      [개인정보 점검] 로그 수집 시스템의 정기 스캔에서 transfer_completed 이벤트의 from_account 필드에
+      마스킹되지 않은 계좌번호가 발견됨. to_account 필드는 정상 마스킹.
+    root_cause: {file: fin_service/transfer.py, function: TransferService.transfer}
+    precedent: >-
+      2018년 트위터: 해싱 전에 비밀번호가 내부 로그에 기록됨.
+      출처: https://krebsonsecurity.com/2018/05/twitter-to-all-users-change-your-password-now/
+    domestic_case: >-
+      롯데카드 개인정보 유출 (개인정보보호위원회 의결 2026-03-11). 온라인 결제 로그에 주민등록번호 등 개인정보를
+      평문으로 저장, 과징금 96억2000만원. 노출 항목은 계좌번호가 아니라 주민등록번호.
+      출처: 뉴시스 https://mobile.newsis.com/view/NISX20260312_0003544641
+    edits:
+      - file: fin_service/transfer.py
+        find: "from_account=mask_account(from_account), to_account=mask_account(to_account),"
+        replace: "from_account=from_account, to_account=mask_account(to_account),"
+
+  - id: "11"
+    title: 환율 중간값 산정 시 누락 값을 0으로 채움 (시세 절반 고시)
+    cwe: {id: CWE-1284, name: Improper Validation of Specified Quantity in Input}
+    mutation_operator: MCR
+    severity: critical
+    detection: customer_complaint
+    symptom: >-
+      [고객 민원 급증 + 외환 담당 제보] 19:29부터 엔화 해외송금 적용 환율이 100엔당 467.05원으로 표시됨
+      (오전 고시는 933원대). 엔화 송금 신청이 평소의 수십 배로 급증. 시스템 오류 알림은 없음.
+    root_cause: {file: fin_service/fx.py, function: FxRates.quote}
+    precedent: 데이터 파이프라인의 결측치 0 채움(fillna(0))으로 인한 통계값 왜곡
+    domestic_case: >-
+      토스뱅크 엔화 환율 오고시 (2026-03). 복수 외부기관 환율의 중간값을 쓰는데, 보도에 따르면 하나의 지표만
+      입력된 채 계산이 진행돼 100엔당 약 472원(시장 약 934원)으로 약 7분간 고시됨. 공시상 사고금액 약 276.6억원,
+      금감원 현장점검. 출처: 뉴시스 https://mobile.newsis.com/view/NISX20260312_0003546165 ,
+      SBS Biz https://biz.sbs.co.kr/amp/article/20000298940
+    # 주의: 토스뱅크의 실제 세부 원인은 공개되지 않았다. 이 시나리오는 "한 곳만 입력된 채 중간값을 내면
+    # 시세의 약 절반이 나올 수 있는 메커니즘" 하나를 재현한 것이다. 0 채움 시 median(0, 934.10) = 467.05 (계산 확인).
+    # 에러 없이 틀린 값이 나가므로 런타임 알림으로는 잡히지 않는다 → 재발 방지책(직전 고시 대비 변동 폭 가드 등)을
+    # 제안하는지도 Agent 수정안 평가 항목으로 본다.
+    edits:
+      - file: fin_service/fx.py
+        find: "valid = [v for v in parsed if v is not None]"
+        replace: "valid = [v if v is not None else Decimal(0) for v in parsed]"

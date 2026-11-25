@@ -1,0 +1,38 @@
+llm:
+  provider: ollama
+  host: http://localhost:11500      # GPU 서버 Ollama (SSH 터널). 컨테이너에서는 OLLAMA_HOST로 덮어씀
+  model: qwen3.5:9b                 # 고성능: 원인 분석·수정안. 근거는 docs/llm-comparison.md
+  light_model: qwen3:4b             # 경량: 분류·요약 (Day 3에 검증 후 확정)
+
+embedding:
+  default: BAAI/bge-m3
+  candidates:                        # Day 5 비교 대상
+    - BAAI/bge-m3
+    - nlpai-lab/KURE-v1
+    - intfloat/multilingual-e5-large
+  local_dir: models/embeddings       # 내부망에서는 여기서만 로드
+
+retrieval:
+  top_k: 8
+  rrf_k: 60
+
+paths:
+  raw: data/raw            # [수집망] 원본
+  outbox: data/outbox      # [수집망] 반출 번들
+  inbox: data/inbox        # [내부망] 반입·검증 완료
+  processed: data/processed
+  index: data/index
+  eval: data/eval
+
+collect:
+  laws: [법인세법, 부가가치세법, 소득세법, 전자금융거래법]
+  admin_rules: [전자금융감독규정]
+  dart_stock_codes:          # 고유번호(corp_code)는 Day 2에 corpCode.xml로 매핑
+    "105560": KB금융
+    "055550": 신한지주
+    "086790": 하나금융지주
+    "316140": 우리금융지주
+    "005930": 삼성전자
+    "000660": SK하이닉스
+  dart_years: [2023, 2024, 2025]
+  fred_series: [DFF, DGS10, DEXKOUS, CPIAUCSL]

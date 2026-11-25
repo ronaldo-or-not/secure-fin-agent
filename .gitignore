@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+models/*
+!models/.gitkeep
+data/raw/*
+data/outbox/*
+data/inbox/*
+data/processed/*
+data/index/*
+!data/*/.gitkeep
+.active

@@ -1,0 +1,34 @@
+# 내부망 시뮬레이션: internal 네트워크는 외부(인터넷)로 나가는 경로가 없다.
+# app ↔ ollama 끼리만 통신 가능.
+#
+# 모델 반입: Mac(호스트)을 "수집망"으로 보고, 호스트에서 `ollama pull` 한 모델 폴더를
+# 컨테이너에 그대로 연결한다. 복사본을 만들지 않아 디스크를 아낀다.
+name: secure-fin-agent
+
+services:
+  ollama:
+    image: ollama/ollama:latest      # Day 1에 동작 확인한 버전으로 고정할 것
+    environment:
+      OLLAMA_NOPRUNE: "1"            # 시작할 때 호스트 모델 파일을 정리(삭제)하지 않도록
+    volumes:
+      - ${HOME}/.ollama/models:/root/.ollama/models
+    networks: [internal]
+
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ../data:/app/data
+      - ../models:/app/models:ro
+    networks: [internal]
+    depends_on: [ollama]
+    command: ["sleep", "infinity"]
+
+networks:
+  internal:
+    internal: true
