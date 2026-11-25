@@ -25,8 +25,9 @@ paths:
   eval: data/eval
 
 collect:
-  laws: [법인세법, 부가가치세법, 소득세법, 전자금융거래법]
-  admin_rules: [전자금융감독규정]
+  # 세법: fin-service 계산 근거 (tax.py 주석의 조항) / 금융규정: 망분리·변경 통제·사고 보고 근거
+  laws: [부가가치세법, 법인세법, 소득세법, 소득세법 시행령, 지방세법, 국고금 관리법, 전자금융거래법]
+  admin_rules: [전자금융감독규정, 전자금융감독규정시행세칙]
   dart_stock_codes:          # 고유번호(corp_code)는 Day 2에 corpCode.xml로 매핑
     "105560": KB금융
     "055550": 신한지주
@@ -35,4 +36,4 @@ collect:
     "005930": 삼성전자
     "000660": SK하이닉스
   dart_years: [2023, 2024, 2025]
-  fred_series: [DFF, DGS10, DEXKOUS, CPIAUCSL]
+  fred_series: [DEXKOUS, DEXJPUS]   # 원/달러, 엔/달러 (→ 100엔당 원화 교차환율)

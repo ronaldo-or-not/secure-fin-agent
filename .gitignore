@@ -16,3 +16,4 @@ data/index/*
 mutants/
 .mutmut-cache
 services/fin_service/mutants/
+data/transfer/

@@ -12,7 +12,9 @@ class SourceType(str, Enum):
     ADMIN_RULE = "admin_rule"  # 행정규칙 (전자금융감독규정 등)
     DISCLOSURE = "disclosure"  # DART 공시·재무
     MACRO = "macro"            # FRED 거시지표
-    UPLOAD = "upload"          # 사용자가 올린 문서 (PDF·DOCX·XLSX·PPTX·이미지)
+    RUNBOOK = "runbook"        # 장애 대응 절차
+    POSTMORTEM = "postmortem"  # 과거 장애 보고서
+    UPLOAD = "upload"          # 그 밖의 문서 (PDF·DOCX·XLSX·PPTX·이미지)
 
 
 class Document(BaseModel):

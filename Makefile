@@ -37,7 +37,7 @@ sync-server:
 	rsync -az --delete -e "ssh -p $(SERVER_PORT)" \
 	  --exclude .env --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
 	  --exclude 'data/raw/*' --exclude 'data/outbox/*' --exclude 'data/inbox/*' \
-	  --exclude 'data/processed/*' --exclude 'data/index/*' --exclude 'models/*' \
+	  --exclude 'data/processed/*' --exclude 'data/index/*' --exclude 'data/transfer/*' --exclude 'models/*' \
 	  ./ $(SERVER):~/secure-fin-agent/
 
 fin-run:          ## 장애 대상 서비스 실행 (http://localhost:8100/docs)
@@ -60,3 +60,15 @@ mutation:         ## fin-service 뮤테이션 테스트 (결과: make mutation-r
 
 mutation-results:
 	cd services/fin_service && ../../.venv/bin/mutmut results
+
+collect:          ## [수집망] 법령·FRED 수집 → data/raw/
+	uv run python -m secure_fin_agent.collect all
+
+transfer:         ## [수집망→내부망] 최신 반출 번들을 서버로 보내고 서버에서 검증·반입
+	@B=$$(ls -t data/outbox/bundle-*.tar.gz | head -1); \
+	ssh -p $(SERVER_PORT) $(SERVER) 'mkdir -p ~/secure-fin-agent/data/transfer' && \
+	scp -q -P $(SERVER_PORT) $$B $$B.sha256 $(SERVER):~/secure-fin-agent/data/transfer/ && \
+	ssh -p $(SERVER_PORT) $(SERVER) "cd ~/secure-fin-agent && ~/.local/bin/uv run python -m secure_fin_agent.collect.bundle import data/transfer/$$(basename $$B) data/inbox"
+
+knowledge-docs:   ## 지식베이스 마크다운 일부를 DOCX·PDF·XLSX·PPTX·PNG로 변환
+	uv run python scripts/build_knowledge_docs.py
