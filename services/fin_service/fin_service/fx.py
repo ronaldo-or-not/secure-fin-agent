@@ -63,8 +63,15 @@ class FxRates:
         if len(valid) < self.min_sources:
             raise FxRateUnavailable(
                 f"{currency} 유효한 환율 출처 {len(valid)}곳 (전체 {len(parsed)}곳, 최소 {self.min_sources}곳 필요)")
-        return Quote(currency, statistics.median(valid), int(entry.get("unit", 1)),
-                     int(entry.get("decimals", 2)), len(valid))
+        # 고시 단위·자릿수는 기본값을 두지 않는다. JPY(100엔 기준)에 unit이 빠졌는데 1로 채우면
+        # 환율이 100배 틀어진다 (뮤테이션 테스트로 발견한 공백).
+        try:
+            unit, decimals = int(entry["unit"]), int(entry["decimals"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise FxRateUnavailable(f"{currency} 고시 단위(unit)·자릿수(decimals) 정보 없음 또는 오류") from e
+        if unit <= 0 or decimals < 0:
+            raise FxRateUnavailable(f"{currency} 고시 단위·자릿수 값 오류: unit={unit}, decimals={decimals}")
+        return Quote(currency, statistics.median(valid), unit, decimals, len(valid))
 
     def rate(self, currency: str) -> Decimal:
         return self.quote(currency).rate

@@ -16,7 +16,7 @@
 - [x] API 키 3종 발급·동작 확인 (`.env`, Mac 전용, 서버 동기화 제외)
 - [x] EXAONE 3.5 7.8B 측정 → 결론은 맞혀도 조항 번호를 모두 틀림
 - [x] Qwen3.5 9B 측정 → **고성능 모델 `qwen3.5:9b` 확정** (툴 호출 지원, Apache 라이선스, 1.7배 빠름)
-- [ ] 경량 모델 후보 `qwen3:4b` 분류 정확도·속도 확인 → **경량 모델** 확정 (Day 3 시나리오로)
+- [x] 경량 모델 후보 `qwen3:4b` 검증 → 분류 단계에서는 보류 (Day 3)
 - [x] 서버 패키지 설치 완료, CUDA 인식 확인 (torch 2.15 + cu132)
 - [ ] Mac Docker 폐쇄망 점검 (`make airgap-up` → `make airgap-check`)
 - [x] 결과를 `docs/llm-comparison.md`에 정리
@@ -61,8 +61,8 @@
 - [x] 근거 원장 [evidence.md](evidence.md), 결정 기록 [decisions/](decisions/), 면접 질문 은행 [interview-prep.md](interview-prep.md)
 - [x] 국내 금융권 사례를 `domestic_case`에 반영 (4개 시나리오), 감독규정 제15·29·37조의5 원문 확인
 - [x] 해외 사례 출처 URL 첨부
-- [ ] `mutmut`으로 자동 생성 시나리오 + 뮤테이션 점수 측정
-- [ ] 경량 모델 `qwen3:4b`의 장애 분류 정확도 측정 (Day 1 남은 항목)
+- [x] 뮤테이션 테스트(mutmut, 변형 501개): 점수 68.5% → 93.6%. 실제 운영 배선 미검증, JPY 단위 기본값(100배 오류), 시간대 의존, 해외송금 한도 우회 공백 발견·수정 → [mutation-report.md](mutation-report.md)
+- [x] 경량 모델 분류 테스트: `qwen3:4b` 유형 8/11·모듈 10/11 vs `qwen3.5:9b` 9/11·11/11, 속도 차 0.18초 → **분류용 경량 모델 보류**
 
 **완료 기준**: 11개 모두 주입하면 해당 테스트가 깨지고, 복구하면 통과 ✓
 

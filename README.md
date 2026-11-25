@@ -75,7 +75,7 @@
 
 | 영역 | 선택 | 이유 |
 |---|---|---|
-| LLM | Ollama · RTX 4090 서버. 고성능 `qwen3.5:9b`, 경량 `qwen3:4b`(검증 예정) | 툴 호출 지원·Apache 라이선스. [비교](docs/llm-comparison.md) |
+| LLM | Ollama · RTX 4090 서버. `qwen3.5:9b` (분류용 경량 모델은 측정 후 보류) | 툴 호출 지원·Apache 라이선스. [비교](docs/llm-comparison.md) |
 | 워크플로우 | n8n (셀프호스팅) | 알림 수신·필터·승인 버튼 처리 |
 | API · 큐 | FastAPI + Redis Streams | 요청 접수와 Agent 실행 분리, 재처리 가능 |
 | Agent | LangGraph | 단계·분기·재시도 루프를 상태 그래프로 명시 |
@@ -113,5 +113,6 @@ secure-fin-agent/
 - [x] 반출/반입 번들 검증, RRF 결합, 평가 지표 (테스트 10개)
 - [x] LLM 비교 → 고성능 모델 `qwen3.5:9b` 확정 ([근거](docs/llm-comparison.md))
 - [x] Day 2 fin-service, 세법 규칙 법령 원문 대조
-- [x] Day 3 장애 시나리오 11개 (토스뱅크 환율 오고시 유형 재현 포함), 전체 테스트 105개
+- [x] Day 3 장애 시나리오 11개 (토스뱅크 환율 오고시 유형 재현 포함)
+- [x] 뮤테이션 테스트 68.5% → 93.6% ([보고서](docs/mutation-report.md)), 경량 모델 분류 테스트 → 보류. 전체 테스트 132개
 - [ ] 1주차 나머지 → [docs/week1.md](docs/week1.md)

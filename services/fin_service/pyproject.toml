@@ -1,0 +1,13 @@
+# fin-service 전용 설정: 뮤테이션 테스트(mutmut)는 이 폴더에서 실행한다.
+#   cd services/fin_service && ../../.venv/bin/mutmut run    (또는 make mutation)
+# mutmut은 소스가 실행 위치 기준 ./ 또는 src/ 아래 있다고 가정하므로 루트에서는 모듈 경로가 맞지 않는다.
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.mutmut]
+# 코드에 작은 변형(연산자·상수·조건 교체 등)을 자동으로 넣고 테스트가 잡아내는지(killed) 확인한다.
+# 살아남은 변형(survived) = 테스트 공백 후보.
+paths_to_mutate = ["fin_service/"]
+tests_dir = ["tests/"]

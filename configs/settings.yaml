@@ -2,7 +2,7 @@ llm:
   provider: ollama
   host: http://localhost:11500      # GPU 서버 Ollama (SSH 터널). 컨테이너에서는 OLLAMA_HOST로 덮어씀
   model: qwen3.5:9b                 # 고성능: 원인 분석·수정안. 근거는 docs/llm-comparison.md
-  light_model: qwen3:4b             # 경량: 분류·요약 (Day 3에 검증 후 확정)
+  light_model: null                 # 분류용 경량 모델은 보류 (Day 3 측정: 정확도↓, 이득 0.18초). docs/llm-comparison.md
 
 embedding:
   default: BAAI/bge-m3

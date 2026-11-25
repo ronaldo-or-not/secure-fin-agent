@@ -27,7 +27,7 @@ dependencies = [
 agent = ["langgraph>=0.2"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "mutmut>=3.2"]
 
 [build-system]
 requires = ["hatchling"]

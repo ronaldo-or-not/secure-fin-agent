@@ -13,3 +13,6 @@ data/processed/*
 data/index/*
 !data/*/.gitkeep
 .active
+mutants/
+.mutmut-cache
+services/fin_service/mutants/

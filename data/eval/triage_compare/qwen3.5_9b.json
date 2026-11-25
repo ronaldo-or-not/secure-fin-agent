@@ -1,0 +1,260 @@
+{
+  "model": "qwen3.5:9b",
+  "summary": {
+    "severity_ok": 7,
+    "severity_within_1": 11,
+    "category_ok": 9,
+    "component_ok": 11,
+    "n": 11,
+    "avg_latency_s": 0.37
+  },
+  "rows": [
+    {
+      "id": "01",
+      "pred": {
+        "severity": "high",
+        "category": "calculation",
+        "component": "tax"
+      },
+      "latency_s": 0.4,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "high",
+        "category": [
+          "calculation"
+        ],
+        "component": [
+          "tax"
+        ]
+      }
+    },
+    {
+      "id": "02",
+      "pred": {
+        "severity": "high",
+        "category": "calculation",
+        "component": "tax"
+      },
+      "latency_s": 0.4,
+      "severity_ok": false,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "medium",
+        "category": [
+          "calculation"
+        ],
+        "component": [
+          "tax"
+        ]
+      }
+    },
+    {
+      "id": "03",
+      "pred": {
+        "severity": "medium",
+        "category": "boundary_condition",
+        "component": "transfer"
+      },
+      "latency_s": 0.32,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "medium",
+        "category": [
+          "boundary_condition"
+        ],
+        "component": [
+          "transfer"
+        ]
+      }
+    },
+    {
+      "id": "04",
+      "pred": {
+        "severity": "critical",
+        "category": "logic_condition",
+        "component": "tax"
+      },
+      "latency_s": 0.32,
+      "severity_ok": false,
+      "severity_within_1": true,
+      "category_ok": false,
+      "component_ok": true,
+      "gold": {
+        "severity": "high",
+        "category": [
+          "date_time"
+        ],
+        "component": [
+          "tax"
+        ]
+      }
+    },
+    {
+      "id": "05",
+      "pred": {
+        "severity": "critical",
+        "category": "missing_data",
+        "component": "fx"
+      },
+      "latency_s": 0.4,
+      "severity_ok": false,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "high",
+        "category": [
+          "missing_data"
+        ],
+        "component": [
+          "fx"
+        ]
+      }
+    },
+    {
+      "id": "06",
+      "pred": {
+        "severity": "medium",
+        "category": "calculation",
+        "component": "fx"
+      },
+      "latency_s": 0.4,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "medium",
+        "category": [
+          "calculation"
+        ],
+        "component": [
+          "transfer",
+          "fx"
+        ]
+      }
+    },
+    {
+      "id": "07",
+      "pred": {
+        "severity": "medium",
+        "category": "boundary_condition",
+        "component": "transfer"
+      },
+      "latency_s": 0.39,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "medium",
+        "category": [
+          "logic_condition",
+          "boundary_condition"
+        ],
+        "component": [
+          "transfer"
+        ]
+      }
+    },
+    {
+      "id": "08",
+      "pred": {
+        "severity": "medium",
+        "category": "date_time",
+        "component": "transfer"
+      },
+      "latency_s": 0.39,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "medium",
+        "category": [
+          "date_time"
+        ],
+        "component": [
+          "transfer"
+        ]
+      }
+    },
+    {
+      "id": "09",
+      "pred": {
+        "severity": "critical",
+        "category": "boundary_condition",
+        "component": "transfer"
+      },
+      "latency_s": 0.33,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": false,
+      "component_ok": true,
+      "gold": {
+        "severity": "critical",
+        "category": [
+          "input_validation"
+        ],
+        "component": [
+          "api_validation",
+          "transfer"
+        ]
+      }
+    },
+    {
+      "id": "10",
+      "pred": {
+        "severity": "critical",
+        "category": "sensitive_data_exposure",
+        "component": "logging"
+      },
+      "latency_s": 0.35,
+      "severity_ok": true,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "critical",
+        "category": [
+          "sensitive_data_exposure"
+        ],
+        "component": [
+          "logging",
+          "transfer"
+        ]
+      }
+    },
+    {
+      "id": "11",
+      "pred": {
+        "severity": "high",
+        "category": "calculation",
+        "component": "fx"
+      },
+      "latency_s": 0.42,
+      "severity_ok": false,
+      "severity_within_1": true,
+      "category_ok": true,
+      "component_ok": true,
+      "gold": {
+        "severity": "critical",
+        "category": [
+          "missing_data",
+          "calculation"
+        ],
+        "component": [
+          "fx"
+        ]
+      }
+    }
+  ]
+}

@@ -54,3 +54,9 @@ incident-list:
 
 incident-verify:  ## 모든 시나리오가 테스트에 잡히는지 검증
 	uv run python -m secure_fin_agent.eval.incidents verify
+
+mutation:         ## fin-service 뮤테이션 테스트 (결과: make mutation-results)
+	cd services/fin_service && ../../.venv/bin/mutmut run
+
+mutation-results:
+	cd services/fin_service && ../../.venv/bin/mutmut results
