@@ -24,3 +24,6 @@ data/transfer/
 
 # 장애 주입 상태 (원본 백업 포함)
 eval/incidents/.active
+
+# 파이프라인 비밀번호·키 (서버에서 생성)
+.env.pipeline

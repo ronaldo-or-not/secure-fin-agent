@@ -1,0 +1,106 @@
+# 2주차 파이프라인 인프라 (GPU 서버 한 대, ADR-007)
+#   n8n(알림 정리·승인 버튼) · Mattermost(사내 메신저) + PostgreSQL · Redis(장애 큐)
+# Ollama와 Agent 워커는 컨테이너가 아니라 서버에서 직접 돈다.
+#
+# 공용 서버 수칙
+# - 포트는 서버 localhost(127.0.0.1)에만 연다. Mac에서는 SSH 터널로 접속한다 (make pipeline-tunnel)
+# - 다른 사용자와 겹치지 않는 115xx 포트 (Ollama 11500 옆)
+# - 서버 폴더는 연결하지 않는다 (이름 있는 볼륨만). docker 그룹은 사실상 root 권한이므로
+# - 이미지 버전 고정 (latest 금지, 2026-11-26 기준 2주 이상 지난 버전)
+# - 비밀번호·키는 .env.pipeline (git 제외, 권한 600, make pipeline-secrets로 생성)
+#
+#   docker compose -f docker/compose.pipeline.yaml --env-file .env.pipeline up -d
+name: sfa-pipeline
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mmuser
+      POSTGRES_PASSWORD: ${MM_DB_PASSWORD:?.env.pipeline 필요}
+      POSTGRES_DB: mattermost
+    volumes:
+      - mm_db:/var/lib/postgresql/data
+    networks: [pipeline]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost"]
+      interval: 5s
+      retries: 20
+
+  mattermost:
+    image: mattermost/mattermost-team-edition:11.11.4
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: postgres://mmuser:${MM_DB_PASSWORD}@postgres:5432/mattermost?sslmode=disable&connect_timeout=10
+      MM_SERVICESETTINGS_SITEURL: http://localhost:11520
+      MM_SERVICESETTINGS_ENABLEINCOMINGWEBHOOKS: "true"
+      MM_SERVICESETTINGS_ENABLEPOSTUSERNAMEOVERRIDE: "true"
+      # n8n은 봇 계정 토큰으로 메시지를 보낸다 (웹훅 URL은 그 자체가 비밀이라 흐름 파일에 넣을 수 없음)
+      MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION: "true"
+      MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS: "true"
+      # 내부 서비스(n8n) 주소로 메시지 버튼 콜백·웹훅을 보낼 수 있게
+      MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS: n8n
+      # 폐쇄망 전제: 외부로 사용 통계·보안 공지 확인을 보내지 않는다
+      MM_LOGSETTINGS_ENABLEDIAGNOSTICS: "false"
+      MM_SERVICESETTINGS_ENABLESECURITYFIXALERT: "false"
+      MM_PLUGINSETTINGS_ENABLEMARKETPLACE: "false"
+      TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:11520:8065"
+    volumes:
+      - mm_config:/mattermost/config
+      - mm_data:/mattermost/data
+      - mm_logs:/mattermost/logs
+      - mm_plugins:/mattermost/plugins
+    networks: [pipeline]
+
+  n8n:
+    image: n8nio/n8n:2.46.7
+    restart: unless-stopped
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?.env.pipeline 필요}
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      WEBHOOK_URL: http://localhost:11510/
+      N8N_SECURE_COOKIE: "false"          # SSH 터널(http)로만 접속하므로
+      GENERIC_TIMEZONE: Asia/Seoul
+      TZ: Asia/Seoul
+      # 폐쇄망 전제: 외부 통신 기능 끄기
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_HIRING_BANNER_ENABLED: "false"
+    ports:
+      - "127.0.0.1:11510:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks: [pipeline]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # 서버에서 직접 도는 FastAPI(Day 9) 호출용
+
+  redis:
+    image: redis:8.2.11-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?.env.pipeline 필요}"]
+    ports:
+      - "127.0.0.1:11530:6379"
+    volumes:
+      - redis_data:/data
+    networks: [pipeline]
+
+networks:
+  pipeline:
+
+volumes:
+  mm_db:
+  mm_config:
+  mm_data:
+  mm_logs:
+  mm_plugins:
+  n8n_data:
+  redis_data:

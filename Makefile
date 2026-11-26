@@ -47,7 +47,7 @@ check-server:
 
 sync-server: check-server
 	rsync -az --delete -e "ssh -p $(SERVER_PORT)" \
-	  --exclude .env --exclude .server.mk --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
+	  --exclude .env --exclude .env.pipeline --exclude .server.mk --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
 	  --exclude 'data/raw/*' --exclude 'data/outbox/*' --exclude 'data/inbox/*' \
 	  --exclude 'data/processed/*' --exclude 'data/index/*' --exclude 'data/transfer/*' --exclude 'models/*' \
 	  ./ $(SERVER):~/secure-fin-agent/
@@ -95,3 +95,21 @@ transfer: check-server  ## [수집망→내부망] 최신 반출 번들을 서�
 
 knowledge-docs:   ## 지식베이스 마크다운 일부를 DOCX·PDF·XLSX·PPTX·PNG로 변환
 	uv run python scripts/build_knowledge_docs.py
+
+# ── 2주차 파이프라인 (GPU 서버에서 실행) ─────────────────────────
+PIPELINE := docker compose -f docker/compose.pipeline.yaml --env-file .env.pipeline
+
+pipeline-secrets: ## [서버] 비밀번호·키 생성 (.env.pipeline, 권한 600, 덮어쓰지 않음)
+	bash scripts/pipeline_secrets.sh
+
+pipeline-up:      ## [서버] n8n·Mattermost·PostgreSQL·Redis 실행
+	$(PIPELINE) up -d
+
+pipeline-down:    ## [서버] 중지 (데이터 볼륨은 유지)
+	$(PIPELINE) down
+
+pipeline-ps:      ## [서버] 상태
+	$(PIPELINE) ps
+
+pipeline-tunnel: check-server  ## [Mac] n8n(11510)·Mattermost(11520)를 SSH 터널로 연결 → http://localhost:11510, :11520
+	ssh -N -L 11510:127.0.0.1:11510 -L 11520:127.0.0.1:11520 -p $(SERVER_PORT) $(SERVER)

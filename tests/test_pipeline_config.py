@@ -1,0 +1,65 @@
+"""2주차 파이프라인 설정 검사: 공용 서버 수칙(localhost 포트, 버전 고정, 서버 폴더 미연결)과 비밀값 보호."""
+import re
+
+import yaml
+
+from secure_fin_agent.config import PROJECT_ROOT
+
+COMPOSE = yaml.safe_load((PROJECT_ROOT / "docker" / "compose.pipeline.yaml").read_text(encoding="utf-8"))
+SERVICES = COMPOSE["services"]
+
+
+def test_images_are_pinned():
+    for name, svc in SERVICES.items():
+        image = svc["image"]
+        assert ":" in image and not image.endswith((":latest", ":stable")), f"{name}: 버전 고정 필요 ({image})"
+        assert re.search(r":\d+\.\d+", image), f"{name}: 숫자 버전으로 고정 ({image})"
+
+
+def test_ports_bind_to_localhost_only():
+    for name, svc in SERVICES.items():
+        for port in svc.get("ports", []):
+            assert port.startswith("127.0.0.1:"), f"{name}: 공용 서버에서 외부에 포트를 열면 안 됨 ({port})"
+
+
+def test_no_host_directories_mounted():
+    # docker 그룹은 사실상 root 권한이라, 서버 폴더(홈·/etc 등)를 컨테이너에 연결하지 않는다
+    for name, svc in SERVICES.items():
+        for vol in svc.get("volumes", []):
+            source = vol.split(":")[0]
+            assert not source.startswith(("/", ".", "~")), f"{name}: 서버 폴더 연결 금지 ({vol})"
+
+
+def test_secrets_come_from_env_file_not_compose():
+    text = (PROJECT_ROOT / "docker" / "compose.pipeline.yaml").read_text(encoding="utf-8")
+    for key in ("MM_DB_PASSWORD", "N8N_ENCRYPTION_KEY", "REDIS_PASSWORD"):
+        assert "${" + key in text  # 값이 아니라 변수로만
+    assert not re.search(r"PASSWORD:\s*[\"']?[A-Za-z0-9]{8,}", text.replace("${", ""))
+
+
+def test_secret_file_is_gitignored_and_not_synced():
+    assert ".env.pipeline" in (PROJECT_ROOT / ".gitignore").read_text().splitlines()
+    make = (PROJECT_ROOT / "Makefile").read_text()
+    # rsync --delete가 서버에만 있는 비밀 파일을 지우지 않게 (지우면 DB 비밀번호를 잃음)
+    sync = make[make.index("sync-server:"):].split("\n\n")[0]
+    assert "--exclude .env.pipeline" in sync
+
+
+def test_telemetry_off_for_closed_network():
+    n8n = SERVICES["n8n"]["environment"]
+    mm = SERVICES["mattermost"]["environment"]
+    assert n8n["N8N_DIAGNOSTICS_ENABLED"] == "false" and n8n["N8N_VERSION_NOTIFICATIONS_ENABLED"] == "false"
+    assert mm["MM_LOGSETTINGS_ENABLEDIAGNOSTICS"] == "false"
+
+
+def test_workflows_contain_no_secrets():
+    # 흐름 파일은 git에 올라간다. 토큰·웹훅 URL·비밀번호가 들어가면 안 되고, 자격 증명은 이름으로만 참조한다
+    import json
+    for path in (PROJECT_ROOT / "n8n" / "workflows").glob("*.json"):
+        text = path.read_text(encoding="utf-8")
+        assert "Bearer " not in text and "/hooks/" not in text, path.name
+        assert not re.search(r"[a-z0-9]{26}", text.replace("__MM_CHANNEL_ID__", "")), f"{path.name}: 토큰처럼 보이는 값"
+        wf = json.loads(text)
+        for node in wf["nodes"]:
+            for cred in node.get("credentials", {}).values():
+                assert set(cred) <= {"id", "name"}, f"{path.name}: 자격 증명은 참조만"

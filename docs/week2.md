@@ -38,12 +38,11 @@ n8n 흐름은 JSON으로 내보내 git에 함께 관리한다. 써 보고 가치
 GPU 서버는 처음에 Docker 권한이 없었고(관리자 권한 없음, 비특권 사용자 네임스페이스 제한) 사용자가 Docker 공식 저장소로 설치했다
 (엔진 29.10.1, Compose v5.8.0, `/var/lib/docker` 디스크 여유 256GB).
 
-- [ ] 배치 결정 (ADR-007): GPU 서버 한 대 + Docker Compose. n8n·메신저(Mattermost + PostgreSQL)·Redis는 컨테이너, Ollama·Agent 워커는 서버에서 직접
-- [ ] 공용 서버 수칙: 포트는 서버 localhost에만 열고 SSH 터널로 접속, 다른 사용자 포트·컨테이너와 겹치지 않게, 컨테이너에는 필요한 폴더만 연결
-  (docker 그룹은 사실상 root 권한이므로)
-- [ ] 이미지 버전 고정 (`latest` 금지), Compose 파일을 git에 관리
-- [ ] "웹훅 받기 → 메시지 보내기"를 한 번 확인
-- [ ] 1주차에 실행해 보지 못한 Docker 폐쇄망 점검(`make airgap-check`)을 서버에서 실제로 돌려 본다
+- [x] 배치 결정 ([ADR-007](decisions/007-deployment.md)): GPU 서버 한 대 + Docker Compose. n8n·메신저(Mattermost + PostgreSQL)·Redis는 컨테이너, Ollama·Agent 워커는 서버에서 직접
+- [x] 공용 서버 수칙: 포트는 서버 localhost에만(115xx), 서버 폴더 미연결, 비밀값은 `.env.pipeline` (테스트로 고정)
+- [x] 이미지 버전 고정 (n8n 2.46.7, Mattermost 11.11.4, PostgreSQL 17.12, Redis 8.2.11), Compose 파일 git 관리
+- [x] "웹훅 받기 → 메시지 보내기" 확인: n8n이 봇 토큰으로 Mattermost `incidents` 채널에 게시 (웹훅 URL은 비밀이라 흐름 파일에 넣지 않음)
+- [x] 폐쇄망 점검 → **컨테이너가 외부 인터넷에 접속됨**을 확인 (n8n → huggingface.co 성공). Day 9로 넘김
 
 **완료 기준**: n8n이 웹훅을 받아 메신저(또는 승인 페이지)에 메시지를 보낸다
 
@@ -51,6 +50,8 @@ GPU 서버는 처음에 Docker 권한이 없었고(관리자 권한 없음, 비�
 
 > 공고 연결: 백엔드 연동, 상태 관리
 
+- [ ] **외부 접속 차단 네트워크** (Day 8에서 넘어옴): 서비스는 `internal: true` 네트워크, 들어오는 연결만 프록시가 전달.
+  FastAPI도 컨테이너로 내부 네트워크에. 외부 접속 실패를 대조군(차단 전 성공)과 함께 확인
 - [ ] `POST /incidents`: 장애 접수 → Redis Streams 적재. 같은 장애 키(서비스·오류 종류·trace)는 한 번만 (멱등성)
 - [ ] `GET /incidents/{id}`: 상태 조회 (접수 → 분석 중 → 승인 대기 → 승인/반려 → 반영)
 - [ ] 워커 소비자 그룹: 처리 중 워커가 죽으면 다른 워커가 다시 가져감 (미확인 메시지 회수)
