@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# 커밋 관문: 어떤 방법으로 커밋하든 점검(scripts/check.sh)이 통과해야 커밋된다.
+# 설치: make setup (git config core.hooksPath .githooks)
+# 예전에는 "make check && git commit"을 규칙으로만 적어 두었는데, 파이프를 끼워 점검 실패 후 커밋된 적이 있다 (Day 5).
+# 한계: 테스트는 스테이징된 내용이 아니라 작업 트리 전체로 돈다.
+exec bash "$(git rev-parse --show-toplevel)/scripts/check.sh"

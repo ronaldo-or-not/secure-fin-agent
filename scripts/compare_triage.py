@@ -10,6 +10,7 @@
 - 심각도 기준은 지식베이스 RB-00 원문을 프롬프트에 그대로 넣는다 (정답 라벨과 같은 기준)
 
     OLLAMA_HOST=http://127.0.0.1:11500 uv run python scripts/compare_triage.py qwen3:4b qwen3.5:9b
+    (측정 전 관문: eval/preflight.py. 탐색 실행은 --exploratory)
 결과: data/eval/triage_compare/<모델>.json
 """
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from pathlib import Path
 
 import httpx
 
@@ -101,10 +103,21 @@ def evaluate(model: str) -> dict:
 
 
 def main(models: list[str]) -> None:
-    out_dir = PROJECT_ROOT / "data" / "eval" / "triage_compare"
+    from secure_fin_agent.eval.incidents import SCENARIOS_FILE
+    from secure_fin_agent.eval.preflight import PreflightError, check
+
+    exploratory = "--exploratory" in models
+    models = [m for m in models if m != "--exploratory"]
+    try:
+        gate = check([SCENARIOS_FILE, PROJECT_ROOT / "knowledge" / "runbooks" / "severity-matrix.md", Path(__file__)],
+                     ["data/eval/triage_compare"], exploratory)
+    except PreflightError as e:
+        sys.exit(f"측정 거부: {e}")
+    out_dir = PROJECT_ROOT / "data" / "eval" / "triage_compare" / ("exploratory" if exploratory else "")
     out_dir.mkdir(parents=True, exist_ok=True)
     results = [evaluate(m) for m in models]
     for res in results:
+        res["provenance"] = gate
         (out_dir / f"{res['model'].replace(':', '_')}.json").write_text(
             json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     n = results[0]["summary"]["n"]

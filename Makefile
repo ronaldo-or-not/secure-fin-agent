@@ -1,10 +1,13 @@
 COMPOSE := docker compose -f docker/compose.yaml
 TODAY := $(shell date +%Y%m%d)
 
-.PHONY: setup test lint check airgap-up airgap-down airgap-check bundle-key export import check-server sync-server transfer
+.PHONY: setup hooks test lint check airgap-up airgap-down airgap-check bundle-key export import check-server sync-server transfer
 
-setup:            ## 개발 환경 구성
+setup: hooks      ## 개발 환경 구성
 	uv sync --all-extras
+
+hooks:            ## 커밋 관문 설치: 모든 커밋 전에 scripts/check.sh 실행 (.githooks/pre-commit)
+	git config core.hooksPath .githooks
 
 test:             ## 단위 테스트
 	uv run pytest -q

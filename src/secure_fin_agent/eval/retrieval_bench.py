@@ -21,6 +21,9 @@
     uv run python -m secure_fin_agent.eval.retrieval_bench vector BAAI/bge-m3     # 임베딩 모델 필요 (GPU 서버)
     uv run python -m secure_fin_agent.eval.retrieval_bench hybrid BAAI/bge-m3
     uv run python -m secure_fin_agent.eval.retrieval_bench report     # 결과 파일 → docs/embedding-benchmark.md 표
+    ... --exploratory   # 관문(커밋·설계 검토)을 건너뛴 탐색 실행. 결과는 exploratory/ 에만, 문서 표에 안 들어감
+
+측정 전 관문: eval/preflight.py (미커밋 변경 거부, 현재 정답·코드 해시에 대한 설계 검토 기록 필요)
 """
 from __future__ import annotations
 
@@ -221,19 +224,30 @@ def main(argv: list[str]) -> int:
         write_report()
         print(f"표 갱신: {DOC.relative_to(PROJECT_ROOT)}")
         return 0
+    exploratory = "--exploratory" in argv
+    argv = [a for a in argv if a != "--exploratory"]
     if not argv or argv[0] not in {"bm25", "vector", "hybrid"} or (argv[0] != "bm25" and len(argv) != 2):
         print(__doc__)
         return 2
     method, model = argv[0], (argv[1] if len(argv) == 2 else None)
+    from secure_fin_agent.eval.preflight import PreflightError, check
+
+    try:
+        gate = check([LAW_QUERIES, incidents.SCENARIOS_FILE, Path(__file__)], ["data/eval/retrieval"], exploratory)
+    except PreflightError as e:
+        print(f"측정 거부: {e}", file=sys.stderr)
+        return 1
+    out_dir = OUT_DIR / "exploratory" if exploratory else OUT_DIR
     encoder = None
     if model:
         from secure_fin_agent.retrieval.embed import sentence_transformer_encoder
 
         encoder = sentence_transformer_encoder(model)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     for task, cases in (("code", code_cases()), ("law", law_cases())):
         res = evaluate(task, cases, method, encoder, model)
-        (OUT_DIR / f"{result_name(task, method, model)}.json").write_text(
+        res["provenance"].update(gate)
+        (out_dir / f"{result_name(task, method, model)}.json").write_text(
             json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
         s = res["summary"]
         print(f"{task:<5} {method:<7} {model or '-':<32} Hit@1 {s['hit@1']:.3f}  Hit@5 {s['hit@5']:.3f}  "
