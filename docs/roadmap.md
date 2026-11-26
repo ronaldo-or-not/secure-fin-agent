@@ -12,6 +12,8 @@
 
 ## 2주차 · 장애 대응 파이프라인
 
+[week2.md](week2.md) (Day 8~14 상세 계획)
+
 - **알림**: fin-service 에러 → Mattermost 웹훅 (Slack 호환)
 - **n8n**: 알림 필터링, 같은 장애 중복 제거, 배포 버전·최근 변경 정보 보강, FastAPI 호출
 - **FastAPI**: `POST /incidents` 접수 → Redis Streams 적재, `GET /incidents/{id}` 상태 조회, `POST /incidents/{id}/approval` 승인·반려
