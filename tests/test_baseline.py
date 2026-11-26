@@ -85,3 +85,27 @@ def test_pilot_is_not_an_eval_scenario():
     pilot_targets = {(e["file"], e["find"]) for e in baseline.PILOT["edits"]}
     for sc in incidents.load_scenarios().values():
         assert not pilot_targets & {(e["file"], e["find"]) for e in sc["edits"]}
+
+
+@pytest.mark.parametrize("scenario_key,function,expected", [
+    ("pilot", "ACCOUNT_DIGITS", True),
+    ("pilot", "ACCOUNT_RE", False),   # PILOT에서 모델이 실제로 고친 다른 상수 (같은 <module> 청크라 예전 규칙이면 정답 처리)
+    ("pilot", "mask_text", False),    # PILOT에서 모델이 답한 함수 (상수를 쓰는 함수)
+    ("01", "VAT_RATE", True),
+    ("01", "TAX_TRUNCATION_UNIT", False),
+    ("01", "vat_from_supply", False),  # 바뀐 청크가 아님
+    ("02", "floor_won", True),
+    ("09", "Won", True),
+])
+def test_cause_correct_requires_changed_name_for_module_chunk(ws, scenario_key, function, expected):
+    sc = baseline.PILOT if scenario_key == "pilot" else incidents.load_scenarios()[scenario_key]
+    gold = baseline.gold_for(sc)
+    file = sc["edits"][0]["file"]
+    pred = {"root_cause": {"file": file, "function": function}}
+    assert baseline.cause_correct(pred, baseline.cause_chunk(pred, ws), gold) is expected
+
+
+def test_module_names_come_from_top_level_lines_only():
+    s = incidents.load_scenarios()
+    assert baseline.gold_for(s["06"])["module_names"] == []  # 함수 안의 'foreign = ...' 는 최상위가 아님
+    assert baseline.gold_for(s["01"])["module_names"] == ["VAT_RATE"]

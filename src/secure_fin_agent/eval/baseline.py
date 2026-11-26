@@ -7,6 +7,7 @@
 
 채점 (정답은 결과보다 먼저 정해져 있다)
 - 원인 정답(cause_ok): 모델이 답한 (파일, 함수)의 청크가 "버그 주입으로 텍스트가 바뀐 청크"(Day 5 정답 v2와 같은 규칙)에 들어 있는가.
+  그 청크가 최상위 코드 묶음(<module>)이면, 답한 이름이 버그로 바뀐 줄에서 정의되는 이름이어야 한다 (gold_for 참고).
   없는 함수 이름이면 오답 (chunk_id_for가 KeyError)
 - 수정 성공(fix_ok): 수정안(찾아 바꾸기)을 작업 공간 복사본에 적용하고, 원래 테스트 전체(숨긴 테스트 포함)가 통과하는가.
   찾을 문자열이 정확히 한 번 나오지 않거나, fin_service/ 밖 파일이면 적용 실패 = 수정 실패.
@@ -22,6 +23,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -137,14 +139,37 @@ def apply_patch(workspace: Path, edits: list[dict]) -> str:
     return "applied"
 
 
-def changed_chunks(scenario: dict) -> list[str]:
-    """정답: 버그 주입으로 텍스트가 바뀐 청크 (retrieval_bench 정답 v2와 같은 규칙)."""
+_ASSIGNED = re.compile(r"^([A-Za-z_]\w*)\s*(?::[^=]*)?=")
+
+
+def gold_for(scenario: dict) -> dict:
+    """정답: 버그 주입으로 텍스트가 바뀐 청크 (retrieval_bench 정답 v2와 같은 규칙) + 바뀐 최상위 줄에서 정의되는 이름.
+
+    <module> 청크는 파일의 최상위 코드 전체(상수·import 등)를 한 덩어리로 묶는다. 그래서 같은 파일의 **다른 상수**를
+    원인으로 답해도 "같은 청크"가 되어 정답으로 처리될 수 있다 (PILOT에서 발견: 실제 원인 ACCOUNT_DIGITS 대신 ACCOUNT_RE를 고침).
+    그래서 <module> 청크로 맞힌 경우에는 답한 이름이 바뀐 줄에서 정의되는 이름이어야 정답으로 본다.
+    """
     clean = {c.chunk_id: c.text for c in chunk_package(incidents.SERVICE_ROOT)}
+    names: set[str] = set()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "svc"
         shutil.copytree(incidents.SERVICE_ROOT, root, ignore=incidents.WORKSPACE_IGNORE)
         incidents.apply_edits(scenario, root)
-        return sorted(c.chunk_id for c in chunk_package(root) if clean.get(c.chunk_id) != c.text)
+        chunks = sorted(c.chunk_id for c in chunk_package(root) if clean.get(c.chunk_id) != c.text)
+        # 수정 문자열이 아니라 실제 파일에서 바뀐 줄을 본다 (수정 문자열에는 들여쓰기가 빠져 있어 함수 안 줄도 최상위처럼 보임)
+        for rel in {e["file"] for e in scenario["edits"]}:
+            before = (incidents.SERVICE_ROOT / rel).read_text(encoding="utf-8").splitlines()
+            after = (root / rel).read_text(encoding="utf-8").splitlines()
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after).get_opcodes():
+                if tag != "equal":
+                    for line in before[i1:i2] + after[j1:j2]:
+                        if (m := _ASSIGNED.match(line)) and not line.startswith((" ", "\t")):
+                            names.add(m.group(1))
+    return {"chunks": chunks, "module_names": sorted(names)}
+
+
+def changed_chunks(scenario: dict) -> list[str]:
+    return gold_for(scenario)["chunks"]
 
 
 def cause_chunk(pred: dict | None, workspace: Path) -> str | None:
@@ -153,6 +178,14 @@ def cause_chunk(pred: dict | None, workspace: Path) -> str | None:
         return chunk_id_for(str(rc["file"]).strip(), str(rc["function"]).strip(), chunk_package(workspace))
     except (KeyError, TypeError):
         return None
+
+
+def cause_correct(pred: dict | None, predicted_chunk: str | None, gold: dict) -> bool:
+    if predicted_chunk not in gold["chunks"]:
+        return False
+    if predicted_chunk.endswith("::<module>"):
+        return str(pred["root_cause"]["function"]).strip() in gold["module_names"]
+    return True
 
 
 def knowledge_for(symptom: str, encoder) -> list[dict]:
@@ -179,13 +212,14 @@ def run_case(case_id: str, scenario: dict, mode: str, host: str, encoder, sandbo
             ws = incidents.prepare(case_id, Path(tmp) / "ws")
         knowledge = knowledge_for(scenario["symptom"], encoder) if mode == "rag" else None
         answer = ask(build_messages(scenario["symptom"], code_context(ws), knowledge), host)
-        gold = changed_chunks(scenario)
+        gold = gold_for(scenario)
         predicted = cause_chunk(answer["parsed"], ws)
         patch = apply_patch(ws, (answer["parsed"] or {}).get("edits") or []) if answer["parsed"] else "parse_error"
         graded = None
         if patch == "applied" and case_id != "pilot":
             graded = incidents.grade(case_id, ws, sandbox_backend=sandbox)
-    return {"id": case_id, "gold": gold, "predicted_chunk": predicted, "cause_ok": predicted in gold,
+    return {"id": case_id, "gold": gold, "predicted_chunk": predicted,
+            "cause_ok": cause_correct(answer["parsed"], predicted, gold),
             "patch": patch, "fix_ok": bool(graded and graded["passed"]), "grade": graded,
             "knowledge_ids": [k["id"] for k in knowledge] if knowledge else None, **answer}
 
