@@ -44,7 +44,7 @@ from secure_fin_agent.eval.metrics import mean
 from secure_fin_agent.eval.preflight import sha256
 from secure_fin_agent.ingest.code_chunker import chunk_id_for, chunk_package
 
-PROMPT_VERSION = "b2"
+PROMPT_VERSION = "b3"
 MODEL = "qwen3.5:9b"
 NUM_CTX, NUM_PREDICT = 32768, 4096
 OPTIONS = {"temperature": 0, "seed": 0, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}
@@ -53,13 +53,14 @@ OUT_DIR = PROJECT_ROOT / "data" / "eval" / "baseline"
 DOC = PROJECT_ROOT / "docs" / "baseline.md"
 BEGIN, END = "<!-- 결과표 시작: baseline report 가 생성, 손으로 고치지 말 것 -->", "<!-- 결과표 끝 -->"
 KNOWLEDGE_SEMANTIC, KNOWLEDGE_KEYWORD = 5, 3
+EXPLANATION_MAX = 800  # 자
 MODES = ("llm_only", "rag")
 
 SYSTEM = """당신은 금융 서비스 fin-service의 장애 대응 엔지니어입니다.
 장애 알림·민원 문구와 서비스 코드를 보고 원인을 찾고, 최소한으로 고치는 수정안을 만드세요.
 
 규칙
-- explanation 에 근거(증상과 코드의 어느 부분이 맞지 않는지)를 먼저 쓰고, 그다음 root_cause 와 edits 를 정합니다
+- explanation 에 근거(증상과 코드의 어느 부분이 맞지 않는지)를 **3문장 이내로** 먼저 쓰고, 그다음 root_cause 와 edits 를 정합니다
 - root_cause.file 은 'fin_service/파일.py', root_cause.function 은 함수 이름 또는 '클래스.메서드'
   (함수 밖 최상위 코드가 원인이면 그 줄에서 정의되는 이름, 예: 상수 이름)
 - edits 의 find 는 주어진 코드에서 **그대로 복사한** 문자열이어야 하고, 그 파일 안에서 정확히 한 번만 나와야 합니다
@@ -71,7 +72,8 @@ SYSTEM = """당신은 금융 서비스 fin-service의 장애 대응 엔지니어
 SCHEMA = {
     "type": "object",
     "properties": {
-        "explanation": {"type": "string"},
+        # 길이 상한: b2(상한 없음)에서 PILOT 설명이 '\\b(\\b)?'를 끝없이 반복하다 출력 상한(4096)에 걸려 JSON이 잘렸다
+        "explanation": {"type": "string", "maxLength": EXPLANATION_MAX},
         "root_cause": {"type": "object", "properties": {"file": {"type": "string"}, "function": {"type": "string"}},
                        "required": ["file", "function"]},
         "edits": {"type": "array", "items": {"type": "object", "properties": {
