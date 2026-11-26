@@ -1,0 +1,69 @@
+name: baseline-day7
+reviewed_at: 2026-11-26
+reviewer: 독립 검토 에이전트 (설계·코드·PILOT 형식 확인 결과만 제공, 평가 시나리오 측정 결과 없음)
+history:
+  - "1차 (HEAD d49d87a): changes_requested. blocker 1(관문 대상 누락), major 5(01 라벨, 09 불완전 수정, 중단 대비, bwrap 대조, os._exit 채점 우회)"
+  - "2차 (HEAD 06a8259): approved. 측정 전 조건: b2 프롬프트로 PILOT 재확인"
+  - "PILOT b2 실패(반복 퇴화로 출력 상한 도달) → b3(설명 3문장 이내 + maxLength 800), PILOT 형식 정상"
+  - "3차 (HEAD 8163199): approved. library_assumptions 답 갱신, 문서-코드 불일치 1건(minor)은 문서 수정으로 반영"
+evidence:
+  bwrap_controls: "GPU 서버 06a8259: 미수정 11개 모두 failed, 정답 수정 11개 모두 passed 192/192, os._exit(0) 우회 incomplete 0/192, 이상 0"
+  pilot_b3: "parse OK, done_reason=stop, 키 순서 explanation→root_cause→edits, 179 출력 토큰"
+targets:
+  eval/incidents/scenarios.yaml: 7ca9923326be129ac494bc878f26a3e8174a6c822964a4e2025281667c783f47
+  eval/incidents/expected_failures.json: cc8cc5fbafaa7383b60d4ac0d92d21e6aef5d7f5d58955b22fee800817082042
+  services/fin_service: 52f41f73a2ea3979b849c1a1e4b6d9fc249a9003ff9039d354e7f80a280b48dd
+  knowledge: 155101c2872ef7ed35a64011fefa258752ac4081b135b3d1e13998d84351fff4
+  src/secure_fin_agent/eval/baseline.py: bd1ded3746f4ca7ccacbebfdda49de2d6062ea18fad2f13552f6d9b99bf85cc8
+  src/secure_fin_agent/eval/incidents.py: 9d0630807c020a1b5df9a12e28236966d242c8d2dea791fd39ded29002b1f0c5
+  src/secure_fin_agent/eval/preflight.py: d4e60ca5e8a8490586545182736daec7f39201f2a18932eca2cc9368879e50f0
+  src/secure_fin_agent/ingest/code_chunker.py: 3f0ce8d181fbdecc6bf40219dc0f5a072f5e6183b7548963b9520e3d9ab3a9e2
+  src/secure_fin_agent/ingest/doc_chunker.py: 83da0a84ce9ae2285ade93efc81b4fe6ccd69b6a93ba69affa024dbe7664e02e
+  src/secure_fin_agent/ingest/loaders.py: 5f4abf132675f6a5d48bf88792a8ea168f1fd3cfda3c3aed5f988b856a7ef2c1
+  src/secure_fin_agent/mcp_server/sandbox.py: d01c95ff76db947e95d4e4e7ac9c11fb52fb3966e66a01ccdcfe9e2a9a414981
+  src/secure_fin_agent/mcp_server/search.py: 45bd619a741e6673d674fbfa7c8f91b31bc10b0f9c5ae8736e82745031c5ec38
+  src/secure_fin_agent/retrieval/embed.py: 740da06f1d0badf3bb2c6b9bca34b785ab457dcec512252b7c57409c29d5f998
+  src/secure_fin_agent/retrieval/bm25.py: d142c60c6fdf5ea9b6038c90e2a8ac8420c9efe36c0d05c8b53194a3b7247a4b
+checklist:
+  equal_budget: >-
+    B0과 B1은 둘 다 한 번 호출이고, 툴·재시도가 없으며 OPTIONS(temperature 0, seed 0, num_ctx 32768, num_predict 4096, 추론 끔)와
+    스키마가 같습니다. 차이는 B1에 붙는 지식 문서 6~8개(약 0.8~1.9k자, 입력 약 10% 증가)뿐입니다. 이 비교는 같은 예산으로 두 방법을
+    겨루는 것이 아니라 "지식 문서를 넣었을 때의 효과"를 보는 실험이며, 길이 효과와 내용 효과를 구분하지 못한다는 점을 docstring과
+    docs/baseline.md에 적었습니다. 출력 상한은 양쪽이 같고, 응답 시간은 공용 GPU라 참고값으로만 씁니다.
+  label_unit_alignment: >-
+    정답(바뀐 청크 + 바뀐 최상위 줄의 이름)은 프롬프트가 요구하는 출력(파일, 함수 또는 최상위 이름)과 같은 단위입니다. 11개 중 10개는
+    scenarios.yaml root_cause와 같은 청크입니다. 다른 하나인 01(VAT_RATE, yaml은 vat_from_supply)은 엄격·관련 지표로 나누어 측정 전에
+    문서로 정했습니다. 09는 증상과 다른 API를 검사하는 숨긴 테스트 때문에 이체만 고치면 실패합니다(재현함). 이것도 "공유 타입 Won을
+    고쳐야 정답, 이체만 고치면 불완전"으로 미리 정했습니다. 형식 차이(tax.py, (), 모듈 접두어)는 정규화하고, 그래도 코드에 없는 이름은
+    cause_unmapped로 따로 셉니다. 직접 넣어 본 답 10개 모두 의도대로 판정됐습니다.
+  edge_inputs: >-
+    JSON 오류나 객체가 아닌 JSON은 parse_error, 출력 상한 도달은 done_reason으로 기록, 빈 수정안은 no_edits, dict가 아닌 항목·
+    fin_service/ 밖 경로·..·.py가 아닌 파일·없는 파일은 거부, find가 0번이나 여러 번 나오면 실패(하나라도 실패하면 아무것도 바꾸지 않음),
+    import를 깨는 패치는 error, 시간 초과는 timeout, 테스트 전에 프로세스를 끝내면 incomplete(서버 bwrap에서 0/192로 확인)로 처리됩니다.
+    시나리오 중 예외가 나도 error 행으로 남기고 측정을 계속합니다. 다만 그 행은 LLM 답까지 실패로 셉니다(minor, 재실행 규칙으로 보완).
+    프롬프트가 문맥을 넘을 위험은 context_risk로 표시합니다.
+  independent_verification: >-
+    수정 성공은 모델 출력과 독립입니다. 저장소의 원래 테스트 전체(192개, 숨긴 테스트 포함)를 bwrap 샌드박스에서 돌리고, 통과 수까지
+    대조합니다. 채점기 자체도 서버 bwrap에서 검증했습니다: 미수정 11개는 모두 실패, 정답 수정 11개는 모두 192/192, 우회 시도는 차단.
+    원인 판정과 수정 판정은 따로 계산하고 2×2 표로 보고합니다. 정답과 예측이 같은 청커를 쓰는 부분은 yaml의 사람 라벨과 대조했습니다
+    (01만 다르고, 문서로 정함). 시나리오별 표와 B0 반복 실행 표로 원값을 직접 볼 수 있습니다.
+  library_assumptions: >-
+    다음은 가정이며 아래 방법으로 확인합니다. ① Ollama format+think:false는 서버 PILOT에서 확인했습니다. b1은 형식 정상이었고,
+    b2(근거 먼저, 길이 제한 없음)는 temperature 0에서 설명이 같은 문자열을 끝없이 반복하다 출력 상한 4096에 걸려 JSON이 잘렸습니다.
+    b3(3문장 이내 + 스키마 maxLength 800)는 parse OK, done_reason=stop, 키 순서 explanation→root_cause→edits, 179토큰이었습니다.
+    다만 Ollama가 maxLength를 실제로 강제하는지는 확인하지 못했습니다(설명 135자). 평가 시나리오에서 반복 퇴화가 다시 나면 형식 오류로
+    실패 처리되고 건수가 드러납니다. ② temperature 0이면 greedy라 seed는 사실상 의미가 없고, GPU 연산·캐시 때문에 실행마다 결과가
+    다를 수 있습니다. 그래서 B0을 2회 돌려 바뀐 건수를 보고합니다. ③ Ollama는 문맥을 넘으면 조용히 앞부분을 자르므로
+    prompt_tokens >= num_ctx - num_predict를 context_risk로 기록합니다. 예상 입력은 약 10~11k 토큰입니다. ④ bge-m3는 PREFIXES에
+    등록되어 있고, 실제 검색 결과는 knowledge_ids로 기록됩니다.
+  pre_mortem: >-
+    ① 형식 문제(b3에서도 평가 시나리오에서 반복 퇴화나 출력 상한 도달)로 parse_error가 몰릴 수 있습니다. 확인: 결과의 done_reason·
+    parse_errors·output_tokens. ② 라벨이나 형식 때문에 원인 정답이 실제보다 낮거나 높게 보일 수 있습니다. 확인: cause_unmapped 행의
+    raw root_cause를 직접 보고, 엄격과 관련 정답의 차이가 01·09에서만 나는지 확인합니다. ③ B0과 B1의 차이가 효과가 아니라 실행마다
+    생기는 변동일 수 있습니다(11개, 한 번 실행). 확인: B0 run1 대 run2에서 바뀐 건수와 비교하고, "2건 이하면 효과로 보지 않는다"
+    규칙을 적용합니다. 결과가 갈린 시나리오가 RB-01·RB-03을 받았는지 knowledge_ids로 확인합니다.
+findings: >-
+  1차 지적 전부 반영(관문 대상 확대, 통과 수 대조로 채점 우회 차단, 01·09 규칙 사전 등록, 시나리오별 오류 기록·즉시 저장·덮어쓰기 금지,
+  bwrap 대조 실험, 출력 순서·상한·정규화·.py 제한·예열·반복 실행·해석 규칙). 3차 minor(문서-코드 불일치)는 문서 문장을 실제 동작에 맞게 수정.
+  남은 권고: 2주차 Agent 평가 전 --junitxml로 테스트 수 대조, error_row에 LLM 답 보존.
+verdict: approved
