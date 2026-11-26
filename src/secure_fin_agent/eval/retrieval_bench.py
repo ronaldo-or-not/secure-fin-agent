@@ -36,7 +36,10 @@ from secure_fin_agent.retrieval.bm25 import BM25Index
 from secure_fin_agent.retrieval.hybrid import HybridIndex
 from secure_fin_agent.schema import Chunk
 
-LAW_DIR = PROJECT_ROOT / "data" / "raw" / "law" / "20261125"
+# 내부망(GPU 서버)은 번들로 반입한 data/inbox, 수집망(Mac)은 data/raw. 내용이 같은지는 law_corpus_sha256으로 확인한다
+_LAW_SUBDIR = Path("law") / "20261125"
+LAW_DIR = next((d for d in (PROJECT_ROOT / "data" / "inbox" / _LAW_SUBDIR, PROJECT_ROOT / "data" / "raw" / _LAW_SUBDIR)
+                if d.exists()), PROJECT_ROOT / "data" / "raw" / _LAW_SUBDIR)
 LAW_QUERIES = PROJECT_ROOT / "eval" / "retrieval" / "law_queries.yaml"
 OUT_DIR = PROJECT_ROOT / "data" / "eval" / "retrieval"
 DEPTH = 50
@@ -44,6 +47,15 @@ DEPTH = 50
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _corpus_sha256() -> str:
+    """법령 XML 파일 이름과 내용 전체의 해시. 기기마다 같은 코퍼스로 측정했는지 확인한다."""
+    h = hashlib.sha256()
+    for path in sorted(LAW_DIR.glob("*.xml")):
+        h.update(path.name.encode())
+        h.update(path.read_bytes())
+    return h.hexdigest()
 
 
 def provenance() -> dict:
@@ -57,6 +69,7 @@ def provenance() -> dict:
         "git_dirty": bool(git("status", "--porcelain", "--", ".", ":(exclude)data/eval/retrieval")),
         "scenarios_sha256": _sha256(incidents.SCENARIOS_FILE),
         "law_queries_sha256": _sha256(LAW_QUERIES),
+        "law_corpus_sha256": _corpus_sha256(),
         "versions": {p: version(p) for p in ("rank-bm25", "kiwipiepy", "sentence-transformers")},
     }
 

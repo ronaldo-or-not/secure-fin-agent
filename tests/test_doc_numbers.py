@@ -18,4 +18,13 @@ def test_embedding_benchmark_table_matches_results():
 def test_results_record_provenance():
     for r in rb.load_results():
         p = r["provenance"]
-        assert {"git_commit", "git_dirty", "scenarios_sha256", "law_queries_sha256", "versions"} <= set(p)
+        assert {"git_commit", "git_dirty", "scenarios_sha256", "law_queries_sha256", "law_corpus_sha256",
+                "versions"} <= set(p)
+        assert not p["git_dirty"], f"{r['task']} {r['method']}: 미커밋 상태에서 측정한 결과"
+
+
+def test_all_results_share_labels_and_corpus():
+    # 방법끼리 비교하려면 같은 정답·같은 코퍼스로 측정했어야 한다
+    results = rb.load_results()
+    for key in ("scenarios_sha256", "law_queries_sha256", "law_corpus_sha256"):
+        assert len({r["provenance"][key] for r in results}) <= 1, key
