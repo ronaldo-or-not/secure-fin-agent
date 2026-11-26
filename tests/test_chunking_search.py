@@ -1,4 +1,6 @@
 """Day 5: 청킹·BM25·벡터·하이브리드 검색 테스트. 임베딩 모델 없이 가짜 인코더로 검증한다."""
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -136,3 +138,50 @@ def test_hybrid_combines_both():
     chunks = _chunks({"a": "환율 중간값", "b": "이체 한도", "c": "세금"})
     hyb = HybridIndex(BM25Index(chunks), VectorIndex(chunks, FakeEncoder(), "BAAI/bge-m3"))
     assert hyb.search("이체 한도", 2)[0] == "b"
+
+
+# ── Day 5 검토 반영 ───────────────────────────────────────────
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def test_law_parser_on_fixture_without_data_dir():
+    # data/raw는 git에 없으므로 작은 XML 픽스처로 파서를 항상 검사한다
+    chunks = {c.chunk_id: c for c in parse_law_xml(FIX / "law_sample.xml", "예시법")}
+    assert set(chunks) == {"예시법 제1조", "예시법 제46조", "예시법 제46조의2"}  # 장 제목·삭제 조문·부칙 제외
+    c = chunks["예시법 제46조"]
+    assert c.text.startswith("예시법 제46조(본조)") and "첫째 호" in c.text  # 법령 이름을 본문 앞에 붙임
+    assert c.references == ["제46조의2", "제10조제1항"]  # 자기 조의 가지조 참조를 잃지 않음
+    assert str(chunks["예시법 제46조의2"].effective_date) == "2026-10-01"
+
+
+def test_admin_rule_fixture():
+    chunks = {c.chunk_id: c for c in parse_law_xml(FIX / "admrul_sample.xml", "예시세칙")}
+    assert set(chunks) == {"예시세칙 제2조의7"} and "제3자의 검증" in chunks["예시세칙 제2조의7"].text
+
+
+def test_bm25_returns_only_matching_chunks():
+    # 점수 0 청크를 이름 순서로 채워 돌려주면 RRF에서 그 순서가 점수가 된다 (검토에서 지적)
+    idx = BM25Index(_chunks({"a_first": "환율", "b": "이체 한도", "z_last": "세금"}))
+    assert idx.search("이체 한도", 10) == ["b"]
+    assert idx.search("", 10) == []
+
+
+def test_chunk_id_for_rejects_typos(tmp_path):
+    chunks = chunk_package(SERVICE_ROOT)
+    with pytest.raises(KeyError):
+        chunk_id_for("fin_service/transfer.py", "TransferService.intrbank_fee", chunks)  # 오타가 모듈 청크로 새지 않음
+    assert chunk_id_for("fin_service/tax.py", "VAT_RATE", chunks) == "fin_service/tax.py::<module>"
+
+
+def test_property_setter_merged_and_class_header_complete(tmp_path):
+    f = tmp_path / "m.py"
+    f.write_text("from dataclasses import dataclass\n\n\n@dataclass\nclass A(\n    object,\n):\n    x: int = 1\n\n"
+                 "    @property\n    def v(self):\n        return 1\n\n    @v.setter\n    def v(self, val):\n        pass\n",
+                 encoding="utf-8")
+    chunks = chunk_python_file(f, "m.py")
+    ids = [c.chunk_id for c in chunks]
+    assert len(ids) == len(set(ids))
+    by = {c.chunk_id: c.text for c in chunks}
+    assert "@v.setter" in by["m.py::A.v"] and "@property" in by["m.py::A.v"]
+    assert "@dataclass" in by["m.py::A"] and "object," in by["m.py::A"]

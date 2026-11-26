@@ -50,6 +50,12 @@ class BM25Index:
         self._bm25 = BM25Okapi([tokenize(c.text) for c in chunks])
 
     def search(self, query: str, top_k: int) -> list[str]:
+        """점수가 0보다 큰 청크만 돌려준다 (top_k보다 적을 수 있음).
+
+        처음에는 점수 0인 청크도 id(파일 이름) 순서로 채워 돌려줬다. 그러면 단어가 하나도 안 겹치는 청크가
+        파일 이름의 알파벳 순서로 순위를 받고, RRF에서 그 순위가 점수가 된다 (transfer.py가 늘 꼴찌로 밀림).
+        Day 5 독립·적대적 검토에서 지적받아 고침.
+        """
         scores = self._bm25.get_scores(tokenize(query))
-        order = sorted(range(len(self.ids)), key=lambda i: (-scores[i], self.ids[i]))
+        order = sorted((i for i in range(len(self.ids)) if scores[i] > 0), key=lambda i: (-scores[i], self.ids[i]))
         return [self.ids[i] for i in order[:top_k]]

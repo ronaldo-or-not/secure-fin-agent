@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from secure_fin_agent.schema import Chunk
@@ -28,7 +29,15 @@ def chunk_python_file(path: Path, rel: str) -> list[Chunk]:
     if (doc := ast.get_docstring(tree)) is not None:
         module_parts.append(doc)
 
+    by_name: dict[str, int] = {}
+
     def add(name: str, text: str) -> None:
+        # 같은 이름이 두 번 나오면(@property와 @x.setter 등) 하나의 청크로 합친다 (청크 id 중복 방지)
+        if name in by_name:
+            c = chunks[by_name[name]]
+            chunks[by_name[name]] = c.model_copy(update={"text": c.text + "\n" + text})
+            return
+        by_name[name] = len(chunks)
         chunks.append(Chunk(chunk_id=f"{rel}::{name}", doc_id=rel, kind="code", title=f"{rel} {name}",
                             text=f"# {rel} :: {name}\n{text}"))
 
@@ -42,7 +51,9 @@ def chunk_python_file(path: Path, rel: str) -> list[Chunk]:
                     add(f"{node.name}.{item.name}", _segment(lines, item))
                 else:
                     rest.append(_segment(lines, item))
-            header = lines[node.lineno - 1]
+            # 클래스 머리: 데코레이터부터 본문 첫 문장 직전까지 (여러 줄 선언도 포함)
+            start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            header = "".join(lines[start - 1:node.body[0].lineno - 1])
             add(node.name, header + "".join(rest))
         elif isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant) \
                 and node is tree.body[0]:
@@ -63,10 +74,15 @@ def chunk_package(root: Path, package: str = "fin_service") -> list[Chunk]:
 
 
 def chunk_id_for(rel_file: str, symbol: str, chunks: list[Chunk]) -> str:
-    """원인 위치(파일, 이름)에 해당하는 청크 id. 함수·메서드가 아니면(예: 타입 별칭) 모듈 청크."""
-    ids = {c.chunk_id for c in chunks}
-    if f"{rel_file}::{symbol}" in ids:
+    """원인 위치(파일, 이름)에 해당하는 청크 id.
+
+    함수·메서드가 아니면 모듈 최상위에서 대입되는 이름(예: 타입 별칭 `Won = ...`)일 때만 모듈 청크로 보낸다.
+    그 밖에는 KeyError. (처음에는 무엇이든 모듈 청크로 보내서, 정답 이름의 오타가 조용히 통과했다)
+    """
+    by_id = {c.chunk_id: c for c in chunks}
+    if f"{rel_file}::{symbol}" in by_id:
         return f"{rel_file}::{symbol}"
-    if f"{rel_file}::<module>" in ids:
+    module = by_id.get(f"{rel_file}::<module>")
+    if module is not None and "." not in symbol and re.search(rf"^{re.escape(symbol)}\s*[:=]", module.text, re.MULTILINE):
         return f"{rel_file}::<module>"
     raise KeyError(f"{rel_file}::{symbol}")

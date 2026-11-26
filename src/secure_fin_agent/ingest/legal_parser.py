@@ -1,6 +1,7 @@
 """[내부망] 법령 조문 구조 파서: 조 · 항 · 호 · 목. (Day 5)
 
-예외 케이스: 제N조의M, "삭제" 조문, 항 없이 호만 있는 조, 부칙.
+처리하는 것: 제N조의M(가지 조), 항 없이 호만 있는 조, 장·절 제목 제외, "삭제" 조문 제외.
+처리하지 않는 것: 부칙 (XML에서 별도 태그라 색인에 들어가지 않는다).
 """
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ ITEM_RE = re.compile(r"^(?P<num>\d+)\.\s")
 SUBITEM_RE = re.compile(r"^(?P<mark>[가-하])\.\s")
 # 본문 속 참조: "제23조제1항에 따라", "같은 법 제5조"
 REFERENCE_RE = re.compile(r"제\d+조(?:의\d+)?(?:제\d+항)?(?:제\d+호)?")
+# 조문 전체가 "제N조(의M) 삭제 <날짜>" 인 경우 (제목 없이 바로 삭제)
+_DELETED = re.compile(r"^제\d+조(?:의\d+)?\s*삭제\s*(<[^>]*>)?\s*$")
 
 
 def extract_references(text: str) -> list[str]:
@@ -49,11 +52,15 @@ def parse_law_xml(path: Path, law_name: str) -> list[Chunk]:
 
     def add(article: str, title: str, text: str, effective: date | None) -> None:
         cid = f"{law_name} {article}"
-        if any(c.chunk_id == cid for c in chunks):  # 같은 조 번호가 두 번 나오면(부칙 등) 앞의 것만
-            return
+        if any(c.chunk_id == cid for c in chunks):
+            raise ValueError(f"같은 조 번호가 두 번 나옴: {cid}")  # 실제 데이터에서는 없음. 조용히 버리지 않는다
+        if _DELETED.match(text.strip()):
+            return  # "제5조 삭제 <2010.1.1.>" 같은 빈 조문. 전체의 약 15%라 검색 잡음이 된다
         chunks.append(Chunk(chunk_id=cid, doc_id=law_name, kind="law", title=f"{law_name} {article}({title})",
-                            text=text.strip(), law_name=law_name, article=article, effective_date=effective,
-                            references=[r for r in extract_references(text) if not r.startswith(article)]))
+                            # 본문만으로는 어느 법의 제N조인지 알 수 없어서 법령 이름을 앞에 붙인다 (코드 청크에 경로를 붙이는 것과 같음)
+                            text=f"{law_name} {text.strip()}", law_name=law_name, article=article,
+                            effective_date=effective,
+                            references=[r for r in extract_references(text) if not re.match(rf"{article}(?!의\d)", r)]))
 
     units = list(root.iter("조문단위"))
     if units:
