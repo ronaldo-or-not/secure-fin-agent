@@ -18,6 +18,12 @@ def rrf_fuse(rankings: list[list[str]], k: int = 60, top_n: int | None = None) -
     return fused[:top_n] if top_n is not None else fused
 
 
-def hybrid_search(query: str, top_k: int = 8, filters: dict | None = None) -> list[str]:
-    """BM25 + 벡터 검색 → RRF → 메타데이터 필터(법령명·시행일·권한). (Day 5)"""
-    raise NotImplementedError("Day 5")
+class HybridIndex:
+    """BM25 + 벡터 결과를 RRF로 합친다. 각 검색기에서 depth개씩 뽑아 합친 뒤 top_k를 돌려준다."""
+
+    def __init__(self, bm25, vector, k: int = 60, depth: int = 50):
+        self.bm25, self.vector, self.k, self.depth = bm25, vector, k, depth
+
+    def search(self, query: str, top_k: int) -> list[str]:
+        rankings = [self.bm25.search(query, self.depth), self.vector.search(query, self.depth)]
+        return [doc for doc, _ in rrf_fuse(rankings, k=self.k, top_n=top_k)]

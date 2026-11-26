@@ -31,11 +31,13 @@ class Document(BaseModel):
 
 
 class Chunk(BaseModel):
-    """검색 단위. 법령은 조·항 단위로 나뉜다."""
+    """검색 단위. 법령은 조 단위, 코드는 함수·메서드 단위, 문서는 섹션 단위로 나뉜다."""
 
     chunk_id: str
     doc_id: str
     text: str
+    kind: str = "doc"               # code | doc | law
+    title: str = ""
     law_name: str | None = None
     article: str | None = None      # "제55조", "제55조의2"
     paragraph: str | None = None    # "①"
