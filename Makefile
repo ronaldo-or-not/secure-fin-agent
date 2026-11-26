@@ -111,5 +111,5 @@ pipeline-down:    ## [서버] 중지 (데이터 볼륨은 유지)
 pipeline-ps:      ## [서버] 상태
 	$(PIPELINE) ps
 
-pipeline-tunnel: check-server  ## [Mac] n8n(11510)·Mattermost(11520)를 SSH 터널로 연결 → http://localhost:11510, :11520
-	ssh -N -L 11510:127.0.0.1:11510 -L 11520:127.0.0.1:11520 -p $(SERVER_PORT) $(SERVER)
+pipeline-tunnel: check-server  ## [Mac] n8n(11510)·Mattermost(11520)·접수 API(11540)를 SSH 터널로 연결
+	ssh -N -L 11510:127.0.0.1:11510 -L 11520:127.0.0.1:11520 -L 11540:127.0.0.1:11540 -p $(SERVER_PORT) $(SERVER)

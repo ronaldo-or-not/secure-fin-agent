@@ -11,6 +11,8 @@ SERVICES = COMPOSE["services"]
 
 def test_images_are_pinned():
     for name, svc in SERVICES.items():
+        if "build" in svc:  # 직접 빌드하는 이미지는 Dockerfile 쪽에서 버전을 고정한다 (아래 테스트)
+            continue
         image = svc["image"]
         assert ":" in image and not image.endswith((":latest", ":stable")), f"{name}: 버전 고정 필요 ({image})"
         assert re.search(r":\d+\.\d+", image), f"{name}: 숫자 버전으로 고정 ({image})"
@@ -20,6 +22,25 @@ def test_ports_bind_to_localhost_only():
     for name, svc in SERVICES.items():
         for port in svc.get("ports", []):
             assert port.startswith("127.0.0.1:"), f"{name}: 공용 서버에서 외부에 포트를 열면 안 됨 ({port})"
+
+
+def test_only_proxy_is_reachable_and_services_cannot_go_out():
+    # Day 8: 일반 브리지 네트워크라 n8n 컨테이너가 외부 인터넷에 접속됐다. 서비스는 외부 차단 네트워크에만 둔다
+    assert COMPOSE["networks"]["internal"]["internal"] is True
+    for name, svc in SERVICES.items():
+        if name == "proxy":
+            assert set(svc["networks"]) == {"internal", "edge"}
+            continue
+        assert svc["networks"] == ["internal"], f"{name}: 내부 네트워크에만 있어야 함"
+        assert not svc.get("ports"), f"{name}: 포트는 proxy만 연다"
+
+
+def test_built_image_pins_packages():
+    dockerfile = (PROJECT_ROOT / "docker" / "orchestrator.Dockerfile").read_text()
+    assert re.search(r"^FROM python:\d+\.\d+\.\d+-slim", dockerfile, re.MULTILINE)
+    for pkg in ("fastapi", "uvicorn", "redis", "pydantic"):
+        assert re.search(rf"{pkg}==\d", dockerfile), f"{pkg} 버전 고정 필요"
+    assert "USER app" in dockerfile  # root로 실행하지 않는다
 
 
 def test_no_host_directories_mounted():

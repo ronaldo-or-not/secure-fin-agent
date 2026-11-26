@@ -21,13 +21,19 @@ dependencies = [
   "torch>=2.3",
   "qdrant-client>=1.10",
   "mcp>=2.3,<3",
+  "redis>=5.2,<8",
 ]
 
 [project.optional-dependencies]
 agent = ["langgraph>=0.2"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.5", "mutmut>=3.2"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+    "mutmut>=3.2",
+    "fakeredis>=2.26,<3",
+]
 
 [build-system]
 requires = ["hatchling"]
