@@ -123,6 +123,8 @@ def test_bge_has_no_prefix_and_unknown_model_rejected():
     with pytest.raises(ValueError, match="접두어"):
         VectorIndex(_chunks({"a": "x"}), enc, "some/unknown-model")
     assert set(PREFIXES) == {"BAAI/bge-m3", "nlpai-lab/KURE-v1", "intfloat/multilingual-e5-large"}
+    from secure_fin_agent.retrieval.embed import REVISIONS, WEIGHT_FILES
+    assert set(REVISIONS) == set(WEIGHT_FILES) == set(PREFIXES)  # 모델마다 접두어·커밋·파일이 모두 정해져 있어야 함
 
 
 def test_vector_search_orders_by_cosine():

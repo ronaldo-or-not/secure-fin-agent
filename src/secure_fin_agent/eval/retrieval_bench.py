@@ -121,8 +121,13 @@ def evaluate(task: str, cases: list[dict], method: str, encoder=None, model: str
     summary = {"n": len(rows), "recall@1": round(mean([r["r@1"] for r in rows]), 3),
                "recall@5": round(mean([r["r@5"] for r in rows]), 3), "mrr": round(mean([r["rr"] for r in rows]), 3),
                "corpus_size": len(cases[0]["chunks"])}
-    return {"task": task, "method": method, "model": model, "summary": summary, "rows": rows,
-            "provenance": provenance()}
+    prov = provenance()
+    if model:
+        from secure_fin_agent.retrieval.embed import REVISIONS
+
+        prov["model_revision"] = REVISIONS[model]
+        prov["max_seq_length"] = 512
+    return {"task": task, "method": method, "model": model, "summary": summary, "rows": rows, "provenance": prov}
 
 
 def result_name(task: str, method: str, model: str | None) -> str:
