@@ -257,19 +257,38 @@ def prepare(scenario_id: str, workspace: Path, root: Path = SERVICE_ROOT) -> Pat
     return workspace
 
 
-def grade(scenario_id: str, workspace: Path, root: Path = SERVICE_ROOT) -> dict:
-    """작업 공간의 fin_service 코드에 원래 테스트 전체(숨긴 테스트 포함)를 돌린다."""
+def grade(scenario_id: str, workspace: Path, root: Path = SERVICE_ROOT, sandbox_backend: str | None = None) -> dict:
+    """작업 공간의 fin_service 코드에 원래 테스트 전체(숨긴 테스트 포함)를 돌린다.
+
+    sandbox_backend를 주면(예: "bwrap") 테스트를 네트워크·홈 폴더가 차단된 샌드박스에서 돌린다.
+    LLM이 만든 수정안을 채점할 때는 그 코드가 테스트로 실행되므로 반드시 샌드박스를 쓴다.
+    수정안이 문법 오류 등으로 테스트 수집 자체를 깨면 예외 대신 status="error"(통과 아님)로 돌려준다.
+    """
     hidden = {f"{file}::{name}" for file, names in hidden_tests(scenario_id).items() for name in names}
+    detail = ""
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "svc"
         shutil.copytree(root, target, ignore=WORKSPACE_IGNORE)
         shutil.rmtree(target / "fin_service")
         shutil.copytree(Path(workspace) / "fin_service", target / "fin_service", ignore=WORKSPACE_IGNORE)
-        _, failed = run_tests(target)
+        if sandbox_backend:
+            from secure_fin_agent.mcp_server.sandbox import run_tests as sandboxed
+
+            out = sandboxed(target, backend=sandbox_backend)
+            status, failed = out["status"], out.get("failed", [])
+            if status in ("error", "timeout"):
+                detail = out.get("output_tail", "")[-1500:]
+        else:
+            try:
+                code, failed = run_tests(target)
+                status = "passed" if code == 0 else "failed"
+            except IncidentError as e:
+                status, failed, detail = "error", [], str(e)[-1500:]
     failed_hidden = sorted(f for f in failed if f.split("[")[0] in hidden)
     regressions = sorted(f for f in failed if f.split("[")[0] not in hidden)
-    return {"scenario": scenario_id, "passed": not failed, "hidden_failed": failed_hidden,
-            "regressions": regressions}
+    return {"scenario": scenario_id, "passed": status == "passed" and not failed, "status": status,
+            "hidden_failed": failed_hidden, "regressions": regressions, "detail": detail,
+            "sandbox": sandbox_backend or "none"}
 
 
 def main(argv: list[str]) -> int:

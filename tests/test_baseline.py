@@ -1,0 +1,87 @@
+"""Day 7 기준선 측정 도구 테스트 (LLM 없이). 수정안 적용·원인 채점·프롬프트 누출·깨진 코드 채점."""
+import shutil
+
+import pytest
+
+from secure_fin_agent.eval import baseline, incidents
+
+
+@pytest.fixture
+def ws(tmp_path):
+    root = tmp_path / "ws"
+    shutil.copytree(incidents.SERVICE_ROOT, root, ignore=incidents.WORKSPACE_IGNORE)
+    return root
+
+
+def test_apply_patch_success_and_atomic(ws):
+    money = ws / "fin_service" / "money.py"
+    before = money.read_text(encoding="utf-8")
+    edits = [{"file": "fin_service/money.py", "find": "ROUND_DOWN", "replace": "X"}]  # 여러 번 나옴 → 거부
+    assert "번 나옴" in baseline.apply_patch(ws, edits)
+    ok = {"file": "fin_service/money.py", "find": "def floor_won(", "replace": "def floor_won("}
+    bad = {"file": "fin_service/money.py", "find": "없는 문자열", "replace": "x"}
+    assert baseline.apply_patch(ws, [ok, bad]).startswith("edit1")
+    assert money.read_text(encoding="utf-8") == before  # 하나라도 실패하면 아무것도 안 바뀜
+    assert baseline.apply_patch(ws, [ok]) == "applied"
+
+
+@pytest.mark.parametrize("path", ["tests/test_tax.py", "../x.py", "/etc/passwd", "fin_service/../tests/test_tax.py",
+                                  "fin_service/없는파일.py"])
+def test_apply_patch_rejects_outside_service(ws, path):
+    assert "허용되지 않거나" in baseline.apply_patch(ws, [{"file": path, "find": "a", "replace": "b"}])
+
+
+def test_apply_patch_no_edits(ws):
+    assert baseline.apply_patch(ws, []) == "no_edits"
+
+
+def test_cause_chunk_mapping(ws):
+    good = {"root_cause": {"file": "fin_service/fx.py", "function": "FxRates.quote"}}
+    assert baseline.cause_chunk(good, ws) == "fin_service/fx.py::FxRates.quote"
+    const = {"root_cause": {"file": "fin_service/tax.py", "function": "VAT_RATE"}}
+    assert baseline.cause_chunk(const, ws) == "fin_service/tax.py::<module>"
+    for bad in (None, {}, {"root_cause": {"file": "fin_service/fx.py", "function": "없는함수"}}):
+        assert baseline.cause_chunk(bad, ws) is None
+
+
+def test_gold_is_changed_chunks():
+    s = incidents.load_scenarios()
+    assert baseline.changed_chunks(s["01"]) == ["fin_service/tax.py::<module>"]
+    assert "fin_service/transfer.py::TransferService.interbank_fee" in baseline.changed_chunks(s["07"])
+
+
+def test_prompt_has_no_answers_or_tests(tmp_path):
+    ws = incidents.prepare("07", tmp_path / "ws")
+    msgs = baseline.build_messages(incidents.load_scenarios()["07"]["symptom"], baseline.code_context(ws), None)
+    text = "\n".join(m["content"] for m in msgs)
+    assert "root_cause" not in text.split("## 장애 접수")[1]  # 사용자 메시지에 정답 필드 없음
+    assert "def test_" not in text and "scenarios.yaml" not in text and "used_this_month >" in text  # 버그 든 코드 포함
+
+
+def test_rag_messages_include_knowledge():
+    msgs = baseline.build_messages("증상", "코드", [{"title": "RB-02 > 정책", "text": "1회 한도"}])
+    assert "사내 문서 검색 결과" in msgs[1]["content"] and "RB-02 > 정책" in msgs[1]["content"]
+
+
+def test_broken_patch_is_graded_as_error_not_crash(tmp_path):
+    ws = incidents.prepare("03", tmp_path / "ws")
+    (ws / "fin_service" / "money.py").write_text("this is not python", encoding="utf-8")
+    out = incidents.grade("03", ws)
+    assert (out["passed"], out["status"]) == (False, "error")
+
+
+def test_summary_and_table():
+    rows = [{"cause_ok": True, "fix_ok": False, "patch": "applied", "parse_error": None, "latency_s": 10},
+            {"cause_ok": False, "fix_ok": False, "patch": "edit0: x", "parse_error": None, "latency_s": 20}]
+    s = baseline.summarize(rows)
+    assert (s["cause_acc"], s["fix_rate"], s["patch_applied"], s["avg_latency_s"]) == (0.5, 0.0, 1, 15.0)
+    table = baseline.render_markdown([{"mode": "llm_only", "summary": s,
+                                       "provenance": {"model": "m", "git_commit": "abc"}}])
+    assert "| llm_only | m | 1/2 | 0/2 | 1/2 | 0 | 15.0 | abc |" in table
+
+
+def test_pilot_is_not_an_eval_scenario():
+    # 형식 확인용 시험 버그가 평가 시나리오와 같은 위치를 건드리면 평가 문제로 프롬프트를 다듬는 셈이 된다
+    pilot_targets = {(e["file"], e["find"]) for e in baseline.PILOT["edits"]}
+    for sc in incidents.load_scenarios().values():
+        assert not pilot_targets & {(e["file"], e["find"]) for e in sc["edits"]}
