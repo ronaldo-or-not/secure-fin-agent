@@ -4,6 +4,8 @@
 
 에러 처리 원칙
 - 입력 검증 실패(422), 한도 초과(422): 사용자 오류 → 알림 없음
+  (금액 상한·날짜 범위도 여기서 막는다. 사용자 입력만으로 critical 알림이 나면 장애 대응을 마음대로
+   깨울 수 있는 서비스 거부 경로가 된다)
 - 환율 없음(503): 운영 이슈 → warning 알림
 - 그 밖의 예외(500): 장애 → critical 알림 (Agent가 처리할 대상)
 """
@@ -17,9 +19,9 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from fin_service import tax
 from fin_service.alerts import scrub, send_alert
@@ -36,34 +38,42 @@ def _account_digits(value: str) -> str:
     return value
 
 
-Won = Annotated[int, Field(gt=0, description="원 단위 금액")]
-Account = Annotated[str, StringConstraints(pattern=r"^\d{2,6}-\d{2,6}-\d{2,8}$"), AfterValidator(_account_digits)]
-BankCode = Annotated[str, StringConstraints(pattern=r"^\d{3}$")]
+MAX_WON = 10**12  # 1조 원. 이체 한도와 별개로 계산 정밀도(Decimal 28자리)를 넉넉히 지키는 입력 상한
+Won = Annotated[int, Field(gt=0, le=MAX_WON, description="원 단위 금액")]
+# \d 는 전각 숫자(１２３) 같은 유니코드 숫자도 받는다 → ASCII 숫자만 허용
+Account = Annotated[str, StringConstraints(pattern=r"^[0-9]{2,6}-[0-9]{2,6}-[0-9]{2,8}$"),
+                    AfterValidator(_account_digits)]
+BankCode = Annotated[str, StringConstraints(pattern=r"^[0-9]{3}$")]
+FISCAL_YEARS = range(2000, 2101)
 
 
-class SupplyIn(BaseModel):
+class StrictIn(BaseModel):
+    # 정의하지 않은 필드(예: 예전의 customer_tier)를 조용히 무시하지 않고 거절한다
+    model_config = ConfigDict(extra="forbid")
+
+
+class SupplyIn(StrictIn):
     supply_amount: Won
 
 
-class TotalIn(BaseModel):
+class TotalIn(StrictIn):
     total_amount: Won
 
 
-class PaymentIn(BaseModel):
+class PaymentIn(StrictIn):
     payment_amount: Won
     personal_service: bool = Field(
         default=True, description="인적 용역을 계속·반복 공급한 소득 여부 (True면 소액부징수 미적용, 시행령 제149조의3)")
 
 
-class TransferIn(BaseModel):
+class TransferIn(StrictIn):
     from_account: Account
     to_account: Account
     to_bank: BankCode
     amount: Won
-    customer_tier: Literal["standard", "premium"] = "standard"
 
 
-class OverseasIn(BaseModel):
+class OverseasIn(StrictIn):
     from_account: Account
     amount_krw: Won
     currency: Literal["USD", "JPY"] = "USD"
@@ -76,7 +86,8 @@ def create_app(settings: Settings | None = None, fx: FxRates | None = None,
                clock: Callable[[], datetime] | None = None,
                alert_sender: AlertSender | None = None) -> FastAPI:
     settings = settings or Settings()
-    fx = fx or FxRates(settings.fx_rates_path, settings.fx_min_sources)
+    fx = fx or FxRates(settings.fx_rates_path, settings.fx_min_sources, settings.fx_max_deviation,
+                      settings.fx_rate_bounds)
     service = TransferService(settings, fx, clock) if clock else TransferService(settings, fx)
     alert = alert_sender or (lambda payload: send_alert(payload, settings.alert_webhook_url))
 
@@ -84,18 +95,22 @@ def create_app(settings: Settings | None = None, fx: FxRates | None = None,
     app.state.transfers = service
 
     def raise_alert(request: Request, exc: Exception, severity: str) -> None:
-        alert(scrub({
+        # 마스킹을 먼저 하고 자른다. 먼저 자르면 경계에 걸린 계좌번호 조각이 패턴에 안 맞아 평문으로 나간다
+        payload = scrub({
             "service": SERVICE_NAME,
             "version": SERVICE_VERSION,
             "severity": severity,
             "trace_id": request.state.trace_id,
             "endpoint": f"{request.method} {request.url.path}",
             "error_type": type(exc).__name__,
-            "message": str(exc)[:500],
-            "traceback": "".join(traceback.format_exception(exc))[-4000:],
+            "message": str(exc),
+            "traceback": "".join(traceback.format_exception(exc)),
             "recent_logs": list(RECENT_LOGS)[-20:],
             "occurred_at": datetime.now(UTC).isoformat(),
-        }))
+        })
+        payload["message"] = payload["message"][:500]
+        payload["traceback"] = payload["traceback"][-4000:]
+        alert(payload)
 
     @app.middleware("http")
     async def trace_and_alert(request: Request, call_next):
@@ -141,12 +156,14 @@ def create_app(settings: Settings | None = None, fx: FxRates | None = None,
 
     @app.get("/tax/corporate/filing-deadline")
     def filing_deadline(fiscal_year_end: date):
+        if fiscal_year_end.year not in FISCAL_YEARS:
+            raise HTTPException(422, f"사업연도 종료일은 {FISCAL_YEARS.start}~{FISCAL_YEARS.stop - 1}년만 지원")
         return {"fiscal_year_end": fiscal_year_end,
                 "deadline": tax.corporate_tax_filing_deadline(fiscal_year_end)}
 
     @app.post("/transfers")
     def transfer(body: TransferIn):
-        return service.transfer(body.from_account, body.to_account, body.to_bank, body.amount, body.customer_tier)
+        return service.transfer(body.from_account, body.to_account, body.to_bank, body.amount)
 
     @app.post("/transfers/overseas")
     def overseas(body: OverseasIn):

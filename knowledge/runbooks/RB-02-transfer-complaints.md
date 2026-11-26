@@ -24,12 +24,12 @@ note: 포트폴리오용 가상 문서
 1. 요청 금액이 한도와 **정확히 같은지** 확인 (같으면 허용이 정책)
 2. 같은 날 이미 보낸 금액 합계를 감사 로그(`transfer_completed`, `overseas_completed`)에서 확인. 해외송금도 합산됨
 3. 민원 접수 **시각대**를 본다. 특정 시각대에만 몰리면 날짜·시각 계산을 확인
-4. 관련 코드: `TransferService._check_limits`, `TransferService._today_kst`
+4. 관련 모듈: `fin_service/transfer.py`, 정책 값은 `fin_service/config.py`
 
 ### "수수료가 잘못 나갔다"
 1. 고객 등급(일반·프리미엄)과 이번 달 타행 이체 횟수를 확인
 2. 같은 증상이 특정 등급·은행에서만 나는지 본다
-3. 관련 코드: `TransferService.interbank_fee`
+3. 관련 모듈: `fin_service/transfer.py`
 
 ## 조치
 - 과다 청구가 확인되면 대상 고객 목록을 뽑아 일괄 환급 (정산팀)

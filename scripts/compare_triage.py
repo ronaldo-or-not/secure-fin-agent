@@ -1,7 +1,13 @@
 """Day 3: 장애 알림 분류(triage)를 경량 모델에 맡겨도 되는지 비교.
 
 장애 시나리오의 증상 문구(Agent가 실제로 받을 알림)를 주고 심각도·결함 유형·담당 모듈을 JSON으로 분류하게 한다.
-정답은 scenarios.yaml 의 severity, triage 필드. 표본 11개, 라벨은 프로젝트 작성자가 붙인 것 → 경향 확인용.
+정답은 eval/incidents/scenarios.yaml 의 severity, triage 필드. 표본 11개, 라벨은 프로젝트 작성자가 붙인 것 → 경향 확인용.
+
+채점
+- 엄격: category·component 목록의 첫 값(주 정답)만 정답
+- 관대: 목록의 어느 값이든 정답 (처음 비교는 관대 채점만 해서, 정답을 여러 개 허용한 덕에 생긴 차이를
+  모델 성능 차이로 해석했다. 독립 검토에서 지적)
+- 심각도 기준은 지식베이스 RB-00 원문을 프롬프트에 그대로 넣는다 (정답 라벨과 같은 기준)
 
     OLLAMA_HOST=http://127.0.0.1:11500 uv run python scripts/compare_triage.py qwen3:4b qwen3.5:9b
 결과: data/eval/triage_compare/<모델>.json
@@ -31,11 +37,8 @@ fin-service 구성 모듈
 - api_validation: API 입력값 검증
 - logging: 로그 기록과 개인정보 마스킹
 
-심각도 기준
-- critical: 금전 손실이 진행 중이거나, 보안·개인정보 사고
-- high: 다수 거래의 계산 오류 또는 기능 중단
-- medium: 일부 고객 불편, 소액 오차
-- low: 영향이 거의 없음
+심각도 기준 (사내 장애 등급 기준표 원문)
+{{severity_matrix}}
 
 category 는 {CATEGORIES} 중 하나, component 는 {COMPONENTS} 중 하나, severity 는 {SEVERITIES} 중 하나."""
 
@@ -50,10 +53,16 @@ SCHEMA = {
 }
 
 
+def severity_matrix() -> str:
+    text = (PROJECT_ROOT / "knowledge" / "runbooks" / "severity-matrix.md").read_text(encoding="utf-8")
+    return text.split("---\n", 2)[2].split("\n", 2)[2].strip()  # 앞부분 메타데이터와 제목 제외
+
+
 def classify(client: httpx.Client, model: str, symptom: str) -> tuple[dict, float]:
+    system = SYSTEM.replace("{severity_matrix}", severity_matrix())
     payload = {
         "model": model,
-        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": symptom}],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": symptom}],
         "stream": False,
         "format": SCHEMA,
         "options": {"temperature": 0},
@@ -79,10 +88,13 @@ def evaluate(model: str) -> dict:
                 "severity_within_1": abs(SEVERITIES.index(pred["severity"]) - SEVERITIES.index(gold_sev)) <= 1,
                 "category_ok": pred["category"] in s["triage"]["category"],
                 "component_ok": pred["component"] in s["triage"]["component"],
+                "category_strict": pred["category"] == s["triage"]["category"][0],
+                "component_strict": pred["component"] == s["triage"]["component"][0],
                 "gold": {"severity": gold_sev, **s["triage"]},
             })
     n = len(rows)
-    summary = {k: sum(r[k] for r in rows) for k in ("severity_ok", "severity_within_1", "category_ok", "component_ok")}
+    keys = ("severity_ok", "severity_within_1", "category_ok", "component_ok", "category_strict", "component_strict")
+    summary = {k: sum(r[k] for r in rows) for k in keys}
     summary["n"] = n
     summary["avg_latency_s"] = round(sum(r["latency_s"] for r in rows) / n, 2)
     return {"model": model, "summary": summary, "rows": rows}
@@ -96,11 +108,11 @@ def main(models: list[str]) -> None:
         (out_dir / f"{res['model'].replace(':', '_')}.json").write_text(
             json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     n = results[0]["summary"]["n"]
-    print(f"\n{'모델':<14}{'유형':>8}{'모듈':>8}{'심각도':>8}{'심각도±1':>10}{'평균 지연':>10}")
+    print(f"\n{'모델':<14}{'유형(엄격/관대)':>16}{'모듈(엄격/관대)':>16}{'심각도':>8}{'심각도±1':>10}{'평균 지연':>10}")
     for res in results:
         s = res["summary"]
-        print(f"{res['model']:<14}{s['category_ok']:>5}/{n}{s['component_ok']:>5}/{n}{s['severity_ok']:>5}/{n}"
-              f"{s['severity_within_1']:>7}/{n}{s['avg_latency_s']:>9}s")
+        print(f"{res['model']:<14}{s['category_strict']:>8}/{s['category_ok']}/{n}{s['component_strict']:>9}/"
+              f"{s['component_ok']}/{n}{s['severity_ok']:>5}/{n}{s['severity_within_1']:>7}/{n}{s['avg_latency_s']:>9}s")
     print("\n틀린 항목")
     for res in results:
         for r in res["rows"]:

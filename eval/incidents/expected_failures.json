@@ -1,0 +1,82 @@
+{
+  "01": [
+    "tests/test_api.py::test_vat_endpoint",
+    "tests/test_api.py::test_vat_from_total_endpoint",
+    "tests/test_tax.py::test_vat_from_supply[10-1]",
+    "tests/test_tax.py::test_vat_from_supply[1000000-100000]",
+    "tests/test_tax.py::test_vat_from_supply[12345-1234]",
+    "tests/test_tax.py::test_vat_from_total[10000-9091-909]",
+    "tests/test_tax.py::test_vat_from_total[11000-10000-1000]",
+    "tests/test_tax.py::test_vat_from_total[1100000-1000000-100000]"
+  ],
+  "02": [
+    "tests/test_api.py::test_vat_endpoint",
+    "tests/test_tax.py::test_floor_won[0.5-0]",
+    "tests/test_tax.py::test_floor_won[1234.99-1234]",
+    "tests/test_tax.py::test_vat_from_supply[12345-1234]",
+    "tests/test_tax.py::test_vat_from_supply[9-0]"
+  ],
+  "03": [
+    "tests/test_mutation_gaps.py::test_app_uses_injected_clock",
+    "tests/test_mutation_gaps.py::test_kst_day_boundary_independent_of_machine_timezone[America/New_York]",
+    "tests/test_mutation_gaps.py::test_kst_day_boundary_independent_of_machine_timezone[UTC]",
+    "tests/test_mutation_gaps.py::test_overseas_after_domestic_accumulates_daily_total",
+    "tests/test_security_regressions.py::test_api_daily_limit_across_formats",
+    "tests/test_security_regressions.py::test_concurrent_overseas_rechecks_limit_inside_lock",
+    "tests/test_security_regressions.py::test_concurrent_transfers_cannot_exceed_daily_limit",
+    "tests/test_security_regressions.py::test_fx_failure_does_not_consume_limit",
+    "tests/test_security_regressions.py::test_same_digits_with_different_hyphens_share_daily_limit",
+    "tests/test_transfer.py::test_daily_limit_exact_total_allowed",
+    "tests/test_transfer.py::test_daily_limit_exceeded",
+    "tests/test_transfer.py::test_daily_limit_is_per_account",
+    "tests/test_transfer.py::test_daily_limit_not_reset_at_utc_midnight",
+    "tests/test_transfer.py::test_daily_limit_resets_at_kst_midnight",
+    "tests/test_transfer.py::test_overseas_counts_toward_daily_limit",
+    "tests/test_transfer.py::test_overseas_invalid_rate_does_not_count",
+    "tests/test_transfer.py::test_per_transfer_limit_exact_amount_allowed",
+    "tests/test_transfer.py::test_rejected_transfer_does_not_count"
+  ],
+  "04": [
+    "tests/test_api.py::test_filing_deadline_endpoint",
+    "tests/test_tax.py::test_corporate_filing_deadline[fy_end2-deadline2]",
+    "tests/test_tax.py::test_corporate_filing_deadline[fy_end4-deadline4]",
+    "tests/test_tax.py::test_corporate_filing_deadline[fy_end5-deadline5]",
+    "tests/test_tax.py::test_corporate_filing_deadline[fy_end6-deadline6]"
+  ],
+  "05": [
+    "tests/test_fx_guards.py::test_malformed_entries_are_unavailable_not_crash[data0]",
+    "tests/test_transfer.py::test_overseas_invalid_rate[data5]"
+  ],
+  "06": [
+    "tests/test_transfer.py::test_overseas_exact_cent_boundary"
+  ],
+  "07": [
+    "tests/test_api.py::test_transfer_endpoint",
+    "tests/test_mutation_gaps.py::test_transfer_audit_log_fields",
+    "tests/test_transfer.py::test_free_quota_resets_next_month",
+    "tests/test_transfer.py::test_interbank_free_quota_then_fee",
+    "tests/test_transfer.py::test_same_bank_transfers_do_not_use_free_quota"
+  ],
+  "08": [
+    "tests/test_mutation_gaps.py::test_app_uses_injected_clock",
+    "tests/test_mutation_gaps.py::test_kst_day_boundary_independent_of_machine_timezone[America/New_York]",
+    "tests/test_mutation_gaps.py::test_kst_day_boundary_independent_of_machine_timezone[UTC]",
+    "tests/test_transfer.py::test_daily_limit_not_reset_at_utc_midnight",
+    "tests/test_transfer.py::test_daily_limit_resets_at_kst_midnight",
+    "tests/test_transfer.py::test_free_quota_resets_next_month"
+  ],
+  "09": [
+    "tests/test_api.py::test_rejects_non_positive_amount"
+  ],
+  "10": [
+    "tests/test_logging.py::test_transfer_log_never_contains_full_account",
+    "tests/test_mutation_gaps.py::test_transfer_audit_log_fields"
+  ],
+  "11": [
+    "tests/test_fx_guards.py::test_api_blocks_disagreeing_rate_with_warning_alert",
+    "tests/test_fx_guards.py::test_deviation_boundary_is_one_percent_from_median",
+    "tests/test_fx_guards.py::test_even_split_is_rejected",
+    "tests/test_fx_guards.py::test_two_agreeing_out_of_four_is_not_a_majority",
+    "tests/test_fx_guards.py::test_two_sources_disagreeing_are_rejected"
+  ]
+}

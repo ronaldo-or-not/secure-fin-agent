@@ -36,7 +36,9 @@ def collect_series(series_ids: list[str], api_key: str, out_dir: Path, days: int
                 raise CollectError(f"FRED {sid} 요청 실패 ({type(e).__name__})") from None
             data = r.json()
             if "observations" not in data:
-                raise CollectError(f"FRED {sid} 응답 형식 오류: {data.get('error_message', '')[:100]}")
+                # 서버 오류 문구가 요청값(키)을 되풀이할 수 있으므로 키를 가린 뒤 남긴다
+                detail = str(data.get("error_message", "")).replace(api_key, "***")[:100]
+                raise CollectError(f"FRED {sid} 응답 형식 오류: {detail}")
             record = {"series_id": sid, "fetched_at": datetime.now(UTC).isoformat(),
                       "source": "FRED, Federal Reserve Bank of St. Louis", "observations": data["observations"]}
             path = out_dir / f"{sid}.json"

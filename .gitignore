@@ -17,3 +17,10 @@ mutants/
 .mutmut-cache
 services/fin_service/mutants/
 data/transfer/
+
+# 개인 서버 주소 (Makefile이 읽음)
+.server.mk
+.DS_Store
+
+# 장애 주입 상태 (원본 백업 포함)
+eval/incidents/.active

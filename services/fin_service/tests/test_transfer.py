@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from conftest import jpy, usd
 
-from fin_service.config import OUR_BANK_CODE
+from fin_service.config import OUR_BANK_CODE, Settings
 from fin_service.fx import FxRateUnavailable
 from fin_service.transfer import LimitExceeded, TransferService
 
@@ -27,8 +27,10 @@ def test_same_bank_transfers_do_not_use_free_quota(service):
     assert service.transfer(A, B, OTHER_BANK, 1_000).fee == 0
 
 
-def test_premium_always_free(service):
-    fees = [service.transfer(A, B, OTHER_BANK, 10_000, "premium").fee for _ in range(8)]
+def test_premium_always_free(fx_file, clock):
+    # 등급은 서버 쪽 정보로 정한다 (요청 본문으로 받지 않음)
+    service = TransferService(Settings(premium_accounts=frozenset({"110123456789"})), fx_file(usd("1385.20")), clock)
+    fees = [service.transfer(A, B, OTHER_BANK, 10_000).fee for _ in range(8)]
     assert set(fees) == {0}
 
 
@@ -141,7 +143,7 @@ def test_overseas_invalid_rate_does_not_count(fx_file, clock):
     assert svc.transfer(A, B, OUR_BANK_CODE, 5_000_000).daily_total == 10_000_000
 
 
-# ── 여러 기관 환율의 중간값 (시나리오 11: 토스뱅크 엔화 환율 오고시 유형) ─────────
+# ── 여러 기관 환율의 중간값 ─────────
 
 def _svc(fx_file, clock, data):
     from fin_service.config import Settings

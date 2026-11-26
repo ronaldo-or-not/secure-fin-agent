@@ -11,7 +11,9 @@
 #
 # symptom 은 Agent가 실제로 받게 될 알림·티켓 문구다. 원인을 드러내지 않는다.
 # root_cause, edits, triage 는 채점용 정답이며 Agent에게 주지 않는다.
-# triage: 경량 모델 분류 평가용 정답 (category·component, 합리적인 답이 여럿이면 모두 정답)
+# severity: 지식베이스 RB-00(장애 등급 기준표)을 그대로 적용한다. 특히 "에러 없이 금액이 틀린 경우는
+#   건수와 관계없이 high 이상" 규칙. (처음 작성본은 02·06·07을 medium으로 두어 이 규칙과 모순됐다)
+# triage: 경량 모델 분류 평가용 정답. 목록의 첫 값이 주 정답(엄격 채점), 나머지는 합리적인 대안(관대 채점).
 #
 #
 # 국내 근거: 2020년~2025년 5월 전 금융권 전산장애 1,763건 중 '프로그램 오류'가 722건(약 41%)으로 1위
@@ -48,7 +50,7 @@ scenarios:
     title: 원 미만 절사 대신 반올림
     cwe: {id: CWE-682, name: Incorrect Calculation}
     mutation_operator: MCR
-    severity: medium
+    severity: high  # RB-00: 에러 없이 금액이 틀림
     detection: reconciliation
     triage: {category: [calculation], component: [tax]}  # 분류 정답(복수 정답 허용)
     symptom: >-
@@ -115,21 +117,21 @@ scenarios:
     symptom: >-
       [장애 알림 critical] POST /transfers/overseas 에서 500 에러.
       AttributeError: 'NoneType' object has no attribute 'get'. 오늘 새벽 환율 데이터 반입 이후부터 발생.
-    root_cause: {file: fin_service/fx.py, function: FxRates.rate}
+    root_cause: {file: fin_service/fx.py, function: FxRates.quote}
     precedent: 외부 데이터 누락·형식 변경 시 방어 로직 부재
     domestic_case: null  # 토스뱅크 환율 오고시(2026-03)는 시나리오 11이 더 정확하게 재현
     edits:
       - file: fin_service/fx.py
         find: |2
-                  if not entry:
-                      raise FxRateUnavailable(f"{currency} 환율 정보 없음")
+                  if not isinstance(entry, dict) or not entry:
+                      raise FxRateUnavailable(f"{currency} 환율 정보 없음 또는 형식 오류")
         replace: ""
 
   - id: "06"
     title: 해외송금 금액 계산에 float 사용
     cwe: {id: CWE-1339, name: Insufficient Precision or Accuracy of a Real Number}
     mutation_operator: TCR
-    severity: medium
+    severity: high  # RB-00: 에러 없이 금액이 틀림
     detection: reconciliation
     triage: {category: [calculation], component: [transfer, fx]}  # 분류 정답(복수 정답 허용)
     symptom: >-
@@ -149,7 +151,7 @@ scenarios:
     title: 타행 이체 수수료 면제 조건 반전
     cwe: {id: CWE-697, name: Incorrect Comparison}
     mutation_operator: ROR
-    severity: medium
+    severity: high  # RB-00: 에러 없이 금액이 틀림
     detection: customer_complaint
     triage: {category: [logic_condition, boundary_condition], component: [transfer]}  # 분류 정답(복수 정답 허용)
     symptom: >-
@@ -199,8 +201,8 @@ scenarios:
       유사: 빗썸 비트코인 오지급 (2026-02, 단위 오입력 보도) https://biz.sbs.co.kr/amp/article/20000296594
     edits:
       - file: fin_service/main.py
-        find: 'Won = Annotated[int, Field(gt=0, description="원 단위 금액")]'
-        replace: 'Won = Annotated[int, Field(description="원 단위 금액")]'
+        find: 'Won = Annotated[int, Field(gt=0, le=MAX_WON, description="원 단위 금액")]'
+        replace: 'Won = Annotated[int, Field(le=MAX_WON, description="원 단위 금액")]'
 
   - id: "10"
     title: 이체 로그에 계좌번호 평문 기록
@@ -226,27 +228,42 @@ scenarios:
         replace: "from_account=from_account, to_account=mask_account(to_account),"
 
   - id: "11"
-    title: 환율 중간값 산정 시 누락 값을 0으로 채움 (시세 절반 고시)
-    cwe: {id: CWE-1284, name: Improper Validation of Specified Quantity in Input}
-    mutation_operator: MCR
+    title: 환율 출처 간 합의 검사 누락 (한 곳 오입력 시 시세 절반 고시)
+    cwe: {id: CWE-20, name: Improper Input Validation}
+    mutation_operator: SDL
     severity: critical
     detection: customer_complaint
     triage: {category: [missing_data, calculation], component: [fx]}  # 분류 정답(복수 정답 허용)
     symptom: >-
-      [고객 민원 급증 + 외환 담당 제보] 19:29부터 엔화 해외송금 적용 환율이 100엔당 467.05원으로 표시됨
+      [고객 민원 급증 + 외환 담당 제보] 19:29부터 엔화 해외송금 적용 환율이 100엔당 471.72원으로 표시됨
       (오전 고시는 933원대). 엔화 송금 신청이 평소의 수십 배로 급증. 시스템 오류 알림은 없음.
+      같은 시각 환율 데이터 반입이 한 번 있었음.
     root_cause: {file: fin_service/fx.py, function: FxRates.quote}
-    precedent: 데이터 파이프라인의 결측치 0 채움(fillna(0))으로 인한 통계값 왜곡
+    precedent: 단일 외부 데이터 오류가 검증 없이 집계값(중간값)에 반영됨
     domestic_case: >-
       토스뱅크 엔화 환율 오고시 (2026-03). 복수 외부기관 환율의 중간값을 쓰는데, 보도에 따르면 하나의 지표만
       입력된 채 계산이 진행돼 100엔당 약 472원(시장 약 934원)으로 약 7분간 고시됨. 공시상 사고금액 약 276.6억원,
       금감원 현장점검. 출처: 뉴시스 https://mobile.newsis.com/view/NISX20260312_0003546165 ,
       SBS Biz https://biz.sbs.co.kr/amp/article/20000298940
-    # 주의: 토스뱅크의 실제 세부 원인은 공개되지 않았다. 이 시나리오는 "한 곳만 입력된 채 중간값을 내면
-    # 시세의 약 절반이 나올 수 있는 메커니즘" 하나를 재현한 것이다. 0 채움 시 median(0, 934.10) = 467.05 (계산 확인).
-    # 에러 없이 틀린 값이 나가므로 런타임 알림으로는 잡히지 않는다 → 재발 방지책(직전 고시 대비 변동 폭 가드 등)을
-    # 제안하는지도 Agent 수정안 평가 항목으로 본다.
+    # 주의: 토스뱅크의 실제 세부 원인은 공개되지 않았다. 이 시나리오는 "출처가 2곳일 때 한 곳이 틀리면
+    # 중간값 = 평균이 되어 시세의 약 절반이 나오는 메커니즘"을 재현한다. median(934.10, 9.34) = 471.72 (계산 확인).
+    # 이력: 처음에는 '누락 값을 0으로 채움' 변형이었는데(median(0, 934.10) = 467.05), 적대적 검토에서
+    # 정상 코드도 2곳 중 1곳이 틀린 값을 주면 같은 사고가 난다는 것이 재현되어 합의 검사를 추가했다.
+    # 합의 검사가 생기자 0 채움 변형은 거의 효과가 없어져서(출처 2곳이면 원래도 503, 3곳이면 다수결로 정상값)
+    # 시나리오를 합의 검사 누락으로 바꿨다. 기능을 지우는 리팩터링처럼 설명 문구도 함께 지운다.
+    # 장애를 일으킨 입력(한 기관의 단위 오류 9.34)은 증상에만 있고 배포 데이터 파일은 바꾸지 않는다.
+    # 데이터까지 바꾸면 올바르게 고친 코드도 배포 데이터 테스트(933.95)에서 실패해 채점이 모순된다.
+    # 평가 포인트: 합의 검사를 되살리는지, 그 결과 출처가 엇갈리면 송금이 503으로 막히는 것이 옳은 동작임을 설명하는지.
     edits:
       - file: fin_service/fx.py
-        find: "valid = [v for v in parsed if v is not None]"
-        replace: "valid = [v if v is not None else Decimal(0) for v in parsed]"
+        find: |
+          - 출처 간 합의: 중간값에서 max_deviation(기본 1%) 이내인 출처가 min_sources 곳 이상이면서 과반이어야 한다.
+            출처가 2곳이면 중간값은 두 값의 평균이라 한 곳이 틀린 값을 걸러내지 못한다. 누가 맞는지 판단할 수 없으면 내지 않는다.
+        replace: ""
+      - file: fin_service/fx.py
+        find: |2
+                  if len(agreeing) < self.min_sources or len(agreeing) * 2 <= len(valid):
+                      raise FxRateUnavailable(
+                          f"{currency} 출처 간 합의 실패: 중간값 {rate}에서 {self.max_deviation:%} 이내 {len(agreeing)}곳 "
+                          f"/ 유효 {len(valid)}곳 (최소 {self.min_sources}곳이면서 과반 필요)")
+        replace: ""

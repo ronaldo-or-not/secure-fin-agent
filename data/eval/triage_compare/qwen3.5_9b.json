@@ -1,26 +1,30 @@
 {
   "model": "qwen3.5:9b",
   "summary": {
-    "severity_ok": 7,
+    "severity_ok": 8,
     "severity_within_1": 11,
-    "category_ok": 9,
-    "component_ok": 11,
+    "category_ok": 8,
+    "component_ok": 10,
+    "category_strict": 7,
+    "component_strict": 8,
     "n": 11,
-    "avg_latency_s": 0.37
+    "avg_latency_s": 1.01
   },
   "rows": [
     {
       "id": "01",
       "pred": {
-        "severity": "high",
+        "severity": "critical",
         "category": "calculation",
         "component": "tax"
       },
-      "latency_s": 0.4,
-      "severity_ok": true,
+      "latency_s": 1.39,
+      "severity_ok": false,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": true,
+      "component_strict": true,
       "gold": {
         "severity": "high",
         "category": [
@@ -38,13 +42,15 @@
         "category": "calculation",
         "component": "tax"
       },
-      "latency_s": 0.4,
-      "severity_ok": false,
+      "latency_s": 0.85,
+      "severity_ok": true,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": true,
+      "component_strict": true,
       "gold": {
-        "severity": "medium",
+        "severity": "high",
         "category": [
           "calculation"
         ],
@@ -56,15 +62,17 @@
     {
       "id": "03",
       "pred": {
-        "severity": "medium",
+        "severity": "high",
         "category": "boundary_condition",
         "component": "transfer"
       },
-      "latency_s": 0.32,
-      "severity_ok": true,
+      "latency_s": 1.01,
+      "severity_ok": false,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": true,
+      "component_strict": true,
       "gold": {
         "severity": "medium",
         "category": [
@@ -78,15 +86,17 @@
     {
       "id": "04",
       "pred": {
-        "severity": "critical",
+        "severity": "high",
         "category": "logic_condition",
         "component": "tax"
       },
-      "latency_s": 0.32,
-      "severity_ok": false,
+      "latency_s": 1.03,
+      "severity_ok": true,
       "severity_within_1": true,
       "category_ok": false,
       "component_ok": true,
+      "category_strict": false,
+      "component_strict": true,
       "gold": {
         "severity": "high",
         "category": [
@@ -102,13 +112,15 @@
       "pred": {
         "severity": "critical",
         "category": "missing_data",
-        "component": "fx"
+        "component": "transfer"
       },
-      "latency_s": 0.4,
+      "latency_s": 1.0,
       "severity_ok": false,
       "severity_within_1": true,
       "category_ok": true,
-      "component_ok": true,
+      "component_ok": false,
+      "category_strict": true,
+      "component_strict": false,
       "gold": {
         "severity": "high",
         "category": [
@@ -122,17 +134,19 @@
     {
       "id": "06",
       "pred": {
-        "severity": "medium",
+        "severity": "high",
         "category": "calculation",
         "component": "fx"
       },
-      "latency_s": 0.4,
+      "latency_s": 1.01,
       "severity_ok": true,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": true,
+      "component_strict": false,
       "gold": {
-        "severity": "medium",
+        "severity": "high",
         "category": [
           "calculation"
         ],
@@ -145,17 +159,19 @@
     {
       "id": "07",
       "pred": {
-        "severity": "medium",
+        "severity": "high",
         "category": "boundary_condition",
         "component": "transfer"
       },
-      "latency_s": 0.39,
+      "latency_s": 0.88,
       "severity_ok": true,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": false,
+      "component_strict": true,
       "gold": {
-        "severity": "medium",
+        "severity": "high",
         "category": [
           "logic_condition",
           "boundary_condition"
@@ -169,14 +185,16 @@
       "id": "08",
       "pred": {
         "severity": "medium",
-        "category": "date_time",
+        "category": "boundary_condition",
         "component": "transfer"
       },
-      "latency_s": 0.39,
+      "latency_s": 0.88,
       "severity_ok": true,
       "severity_within_1": true,
-      "category_ok": true,
+      "category_ok": false,
       "component_ok": true,
+      "category_strict": false,
+      "component_strict": true,
       "gold": {
         "severity": "medium",
         "category": [
@@ -191,14 +209,16 @@
       "id": "09",
       "pred": {
         "severity": "critical",
-        "category": "boundary_condition",
+        "category": "logic_condition",
         "component": "transfer"
       },
-      "latency_s": 0.33,
+      "latency_s": 1.11,
       "severity_ok": true,
       "severity_within_1": true,
       "category_ok": false,
       "component_ok": true,
+      "category_strict": false,
+      "component_strict": false,
       "gold": {
         "severity": "critical",
         "category": [
@@ -217,11 +237,13 @@
         "category": "sensitive_data_exposure",
         "component": "logging"
       },
-      "latency_s": 0.35,
+      "latency_s": 1.04,
       "severity_ok": true,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": true,
+      "component_strict": true,
       "gold": {
         "severity": "critical",
         "category": [
@@ -236,15 +258,17 @@
     {
       "id": "11",
       "pred": {
-        "severity": "high",
-        "category": "calculation",
+        "severity": "critical",
+        "category": "missing_data",
         "component": "fx"
       },
-      "latency_s": 0.42,
-      "severity_ok": false,
+      "latency_s": 0.96,
+      "severity_ok": true,
       "severity_within_1": true,
       "category_ok": true,
       "component_ok": true,
+      "category_strict": true,
+      "component_strict": true,
       "gold": {
         "severity": "critical",
         "category": [

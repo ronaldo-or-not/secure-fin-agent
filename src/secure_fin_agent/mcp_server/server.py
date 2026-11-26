@@ -1,4 +1,4 @@
-"""Agent가 사용할 MCP 툴 서버. (Day 6)
+"""Agent가 사용할 MCP 툴 서버. (Day 6 구현 예정, 지금은 툴 이름과 설명만 정의)
 
     uv run python -m secure_fin_agent.mcp_server.server
     npx @modelcontextprotocol/inspector uv run python -m secure_fin_agent.mcp_server.server   # 개발 중 테스트
@@ -28,16 +28,22 @@ def get_article(law_name: str, article: str) -> dict:
 
 
 @mcp.tool()
-def get_financials(stock_code: str, year: int, account: str | None = None) -> dict:
-    """DART 사업보고서 기준 재무제표 값을 조회한다. 예: stock_code="105560", year=2024,
-    account="당기순이익". account를 생략하면 주요 계정 전체를 돌려준다. 금액 단위는 원."""
+def search_knowledge(query: str, top_k: int = 5) -> list[dict]:
+    """사내 런북과 과거 장애 보고서에서 증상과 관련된 문서 조각을 찾는다. 결과마다 문서 ID, 제목, 본문 조각을 포함한다.
+    장애 알림을 받으면 먼저 사용한다."""
     raise NotImplementedError("Day 6")
 
 
 @mcp.tool()
-def get_macro_series(series_id: str, start: str, end: str) -> list[dict]:
-    """FRED 거시지표 시계열을 조회한다. series_id: DFF(미국 기준금리), DGS10(미국채 10년),
-    DEXKOUS(원/달러 환율), CPIAUCSL(미국 CPI). 날짜는 YYYY-MM-DD."""
+def read_code(path: str, start_line: int = 1, end_line: int | None = None) -> str:
+    """작업 공간의 서비스 코드 파일을 읽는다. 경로는 작업 공간 기준 상대경로만 허용한다."""
+    raise NotImplementedError("Day 6")
+
+
+@mcp.tool()
+def run_tests(selector: str | None = None) -> dict:
+    """작업 공간에서 테스트를 실행하고 통과·실패 목록을 돌려준다. selector로 일부만 실행할 수 있다.
+    네트워크가 차단된 샌드박스에서 돈다."""
     raise NotImplementedError("Day 6")
 
 

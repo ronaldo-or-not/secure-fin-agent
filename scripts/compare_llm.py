@@ -4,7 +4,7 @@
 여기서 중요한 건 지식량보다 (1) 한국어 법률 문장 품질 (2) 모를 때 지어내지 않는 태도 (3) 속도다.
 
     uv run python scripts/compare_llm.py exaone3.5:7.8b
-    uv run python scripts/compare_llm.py qwen3:8b
+    uv run python scripts/compare_llm.py qwen3.5:9b exaone3.5:7.8b
 결과: data/eval/llm_compare/<모델>.json
 """
 from __future__ import annotations

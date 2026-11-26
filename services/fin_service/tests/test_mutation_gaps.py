@@ -39,6 +39,7 @@ class PostSpy:
         self.timeouts = [*getattr(self, "timeouts", []), timeout]
         if self.fail:
             raise httpx.ConnectError("연결 실패")
+        return httpx.Response(200, request=httpx.Request("POST", url))
 
 
 # 변형 생존: 기본 알림 전송을 `lambda payload: None` 으로 바꿔도 통과 (테스트가 항상 가짜 수신기를 주입했음)
@@ -52,6 +53,7 @@ def test_default_wiring_sends_alert_to_webhook(monkeypatch):
     monkeypatch.setattr(TransferService, "overseas", explode)
     client = TestClient(create_app(Settings(alert_webhook_url="http://alert.test/hook")))
     r = client.post("/transfers/overseas", json={"from_account": A, "amount_krw": 10_000})
+    alerts.flush()
 
     assert r.status_code == 500
     assert len(spy.calls) == 1
@@ -89,6 +91,7 @@ def test_send_alert_posts_when_url_set(monkeypatch):
     spy = PostSpy()
     monkeypatch.setattr(alerts.httpx, "post", spy)
     alerts.send_alert({"severity": "critical", "trace_id": "t1", "error_type": "RuntimeError"}, "http://alert.test/hook")
+    alerts.flush()
     assert spy.calls == [("http://alert.test/hook",
                           {"severity": "critical", "trace_id": "t1", "error_type": "RuntimeError"})]
     # 변형 생존: timeout 인자 삭제. 알림 서버가 응답하지 않으면 요청 처리가 무한정 막힌다
@@ -113,11 +116,45 @@ def test_send_alert_skips_without_url(monkeypatch):
     assert logging_utils.RECENT_LOGS[-1]["event"] == "alert_raised"
 
 
-def test_send_alert_failure_is_logged_not_raised(monkeypatch):
+def test_send_alert_failure_is_logged_not_raised(monkeypatch, caplog):
     monkeypatch.setattr(alerts.httpx, "post", PostSpy(fail=True))
-    alerts.send_alert({"severity": "critical"}, "http://alert.test/hook")
+    with caplog.at_level(logging.ERROR, logger="fin_service"):
+        alerts.send_alert({"severity": "critical", "trace_id": "t9"}, "http://alert.test/hook")
+        alerts.flush()
     log = logging_utils.RECENT_LOGS[-1]
-    assert (log["event"], log["error"]) == ("alert_delivery_failed", "ConnectError")
+    assert (log["event"], log["error"], log["trace_id"]) == ("alert_delivery_failed", "ConnectError", "t9")
+    failure = [r for r in caplog.records if "alert_delivery_failed" in r.getMessage()]
+    assert [r.levelno for r in failure] == [logging.ERROR]
+    assert not alerts._pending  # 끝난 전송은 대기 목록에서 빠져야 한다 (누수 방지)
+
+
+def test_slow_webhook_does_not_block_caller(monkeypatch):
+    # 수정 전 재현: 동기 전송이라 웹훅이 느리면 요청 처리(이벤트 루프)가 그만큼 멈췄다
+    import threading
+    import time
+
+    release = threading.Event()
+
+    def slow_post(url, json=None, timeout=None):
+        release.wait(5)
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(alerts.httpx, "post", slow_post)
+    start = time.perf_counter()
+    alerts.send_alert({"severity": "critical"}, "http://alert.test/hook")
+    elapsed = time.perf_counter() - start
+    release.set()
+    alerts.flush()
+    assert elapsed < 0.5
+
+
+def test_webhook_http_error_status_is_logged(monkeypatch):
+    # 수정 전에는 4xx·5xx 응답을 성공으로 간주했다
+    monkeypatch.setattr(alerts.httpx, "post",
+                        lambda url, json=None, timeout=None: httpx.Response(500, request=httpx.Request("POST", url)))
+    alerts.send_alert({"severity": "critical"}, "http://alert.test/hook")
+    alerts.flush()
+    assert logging_utils.RECENT_LOGS[-1]["error"] == "HTTPStatusError"
 
 
 # ── 로그 ──────────────────────────────────────────────────
@@ -239,8 +276,8 @@ def test_quote_without_sources_key(fx_file):
 
 # 변형 생존: `value > 0` → `value > 1`. 1원 미만으로 고시되는 통화(예: 1단위 기준 인도네시아 루피아)도 유효해야 함
 def test_quote_accepts_rates_below_one(fx_file):
-    q = fx_file({"IDR": {"unit": 1, "decimals": 0, "sources": {"a": "0.085", "b": "0.087"}}}).quote("IDR")
-    assert (q.currency, str(q.rate)) == ("IDR", "0.086")
+    q = fx_file({"IDR": {"unit": 1, "decimals": 0, "sources": {"a": "0.0850", "b": "0.0852"}}}).quote("IDR")
+    assert (q.currency, str(q.rate)) == ("IDR", "0.0851")
 
 
 def test_quote_reports_currency(fx_file):
@@ -256,3 +293,35 @@ def test_rate_shortcut(fx_file):
 def test_withholding_reports_payment_amount():
     assert business_income_withholding(1_000_000).payment_amount == 1_000_000
 
+
+
+def test_log_event_serializes_non_json_values():
+    # default=str 이 없으면 Decimal 같은 값을 로그에 넣는 순간 예외가 난다
+    from decimal import Decimal
+    record = logging_utils.log_event("x", amount=Decimal("1.50"))
+    assert record["amount"] == Decimal("1.50")
+
+
+def test_alert_delivery_works_in_forked_child(monkeypatch):
+    # 스레드 풀을 만든 뒤 fork한 자식 프로세스에서도 알림이 전송돼야 한다.
+    # 수정 전: 자식에서 전송 0건, 제한 시간까지 대기 (뮤테이션 도구가 fork로 돌면서 결과가 들쭉날쭉해서 발견)
+    import os
+    import warnings
+
+    spy = PostSpy()
+    monkeypatch.setattr(alerts.httpx, "post", spy)
+    alerts.send_alert({"severity": "critical"}, "http://alert.test/hook")
+    alerts.flush()
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)  # 멀티스레드 상태의 fork 경고
+        pid = os.fork()
+    if pid == 0:
+        spy.calls.clear()
+        alerts.send_alert({"severity": "critical"}, "http://alert.test/hook")
+        alerts.flush(timeout=3)
+        os.write(write_fd, str(len(spy.calls)).encode())
+        os._exit(0)
+    os.close(write_fd)
+    os.waitpid(pid, 0)
+    assert os.read(read_fd, 10) == b"1"
