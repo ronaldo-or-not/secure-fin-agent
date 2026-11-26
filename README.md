@@ -71,6 +71,45 @@
 | 모델 라우팅·캐시 적용 전후 토큰·GPU 시간 | - |
 | RAG 적용 전후 원인 분석 정확도 | - |
 
+## 하네스: AI의 실수를 규칙이 아니라 관문으로 막는다
+
+AI 코딩 에이전트와 이 저장소를 개발하면서, 에이전트가 **규칙을 알면서도 어기는 것**을 직접 겪었다
+(Day 5에 "점검 출력에 파이프 금지"를 규칙으로 적은 날, 바로 그 방식으로 점검 실패 후 커밋됨). 그래서 기계적으로 확인할 수 있는 것은
+하네스가 강제하게 했다. 같은 원리를 제품 Agent의 가드레일로 설계한다. 경위는 [어려웠던 점과 해결](docs/challenges.md) J절.
+
+### 1. 개발 하네스 (지금 동작함)
+
+이 저장소를 개발하는 과정(사람 + AI 코딩 에이전트)을 지키는 장치. 제품 기능이 아니라 개발 방식이다.
+
+| 관문 | 막는 것 | 위치 |
+|---|---|---|
+| git pre-commit 훅 | 점검(비밀 파일·키 값·린트·테스트) 실패 시 커밋. 어떤 방법으로 커밋하든 적용 | `.githooks/pre-commit` (`make hooks`) |
+| Claude Code PreToolUse 훅 | 위 관문 우회: `--no-verify`, `core.hooksPath` 변경, 점검 출력 파이프 후 커밋 | `.claude/settings.json`, `scripts/hooks/guard_commit.py` |
+| 측정 전 관문 | 미커밋 상태의 측정, 현재 정답·측정 코드에 대한 설계 검토 기록(점검표 6개) 없는 측정 | `src/secure_fin_agent/eval/preflight.py`, `eval/reviews/` |
+| 결과 무결성 테스트 | 문서 표·요약·정답 해시·코드 정답이 결과 파일과 다름 | `tests/test_doc_numbers.py` |
+| 지식베이스 누출 테스트 | Agent가 검색하는 문서에 서비스 함수 이름 (평가 정답 누출) | `tests/test_knowledge_leak.py` |
+
+한계: pre-commit은 스테이징 내용이 아니라 작업 트리로 테스트한다. 검토 기록은 점검표에 답이 있는지만 확인하고 답의 질은 확인하지 못한다.
+훅은 명령 문자열 검사라 의도적인 우회까지 막지는 못한다.
+
+### 2. 제품 Agent 가드레일
+
+장애 대응 Agent도 코드를 고치는 AI라서 같은 문제가 있다. 수정안은 금융권 프로그램 변경 통제(전자금융감독규정시행세칙 제2조의7)를 거쳐야 한다.
+
+| 가드레일 | 상태 | 대응 조항 |
+|---|---|---|
+| Agent 작업 공간 밖 읽기 차단 (`../`, 절대경로, 심볼릭 링크, `.git`) | ✅ Day 6 (MCP 툴) | 제5호 접근 한정 |
+| 테스트 실행 인자 검증 (pytest 옵션 주입 차단), 부모 환경변수(키) 미전달 | ✅ Day 6 | 제5호 |
+| 네트워크·홈 폴더 차단 샌드박스에서 수정안 테스트 (bubblewrap, 대조군으로 확인) | ✅ Day 6 | 제4호 테스트 시스템에서 수정 |
+| 별도 작업 공간에서만 수정 (운영 코드 직접 수정 불가) | ✅ 평가용 작업 공간 (`make incident-prepare`). 운영 연결은 2주차 | 제4호 |
+| 툴 호출 정책 계층: 위험한 호출을 실행 전에 검사·차단 (개발 하네스의 PreToolUse 훅과 같은 원리) | ⏳ 2주차 | 제5호 |
+| 테스트 통과해야 승인 요청으로 넘어감 | ⏳ 2주차 | 제7호 충분한 테스트 |
+| 검증자 검토와 책임자 승인을 따로 (둘은 다른 사람) | ⏳ 2주차 | 제3호 제3자 검증, 제7호 책임자 승인 |
+| 수정안을 만든 Agent는 배포하지 않음 (배포는 별도 주체) | ⏳ 2주차 | 제6호 담당자 이외의 자 |
+| 장애 접수부터 반영까지 감사 로그 (해시 체인) | ⏳ 2주차 | 제2호 변경 전후 기록 |
+
+조항 대응은 이 프로젝트의 해석이다 ([규정 대응표](docs/compliance-mapping.md)).
+
 ## 기술 스택
 
 | 영역 | 선택 | 이유 |
@@ -80,7 +119,7 @@
 | API · 큐 | FastAPI + Redis Streams | 요청 접수와 Agent 실행 분리, 재처리 가능 |
 | Agent | LangGraph | 단계·분기·재시도 루프를 상태 그래프로 명시 |
 | 검색 | bge-m3 (KURE·e5와 비교), kiwipiepy BM25, 벡터 전수 검색 (규모가 커지면 Qdrant) | 한국어 문서 + 코드 |
-| 툴 | MCP (FastMCP) | Agent와 툴 분리 |
+| 툴 | MCP (Python SDK 2.x `MCPServer`, 툴 6개) | Agent와 툴 분리, 툴 단위로 권한·입력 검증 |
 | 메신저 | Mattermost (Slack 호환 웹훅) | 폐쇄망에서 Slack 대체, 교체 가능 |
 | 샌드박스 | bubblewrap `--unshare-net` (GPU 서버) | 수정안 테스트를 외부와 격리. 서버에 Docker 권한이 없어 대체 |
 
@@ -88,17 +127,23 @@
 
 ```
 secure-fin-agent/
+├── CLAUDE.md                 작업 규칙 (실제 실수에서 나온 규칙, 관문 목록)
+├── .githooks/                커밋 관문 (pre-commit → scripts/check.sh)
+├── .claude/settings.json     관문 우회 차단 훅 (Claude Code)
 ├── configs/settings.yaml
 ├── docker/                   내부망 실행 환경 (아직 실행 검증 안 함)
-├── scripts/                  점검·비교 스크립트
+├── scripts/                  점검·비교 스크립트, hooks/ 우회 차단 검사
 ├── src/secure_fin_agent/
 │   ├── collect/              [수집망] 법령·FRED 수집, 반출/반입 번들
-│   ├── ingest/               문서 로더, FRED 정제, 조문 파서(예정)
+│   ├── ingest/               문서 로더, 법령 XML 조 단위 파서, 코드·문서 청킹, FRED 정제
 │   ├── retrieval/            임베딩, BM25, 하이브리드
-│   ├── mcp_server/           Agent 툴
-│   └── eval/                 평가 지표, 장애 주입·평가 작업 공간·채점 도구
+│   ├── mcp_server/           Agent 툴 6개 (검색·코드 읽기·참조 찾기·샌드박스 테스트)
+│   └── eval/                 평가 지표, 장애 주입·작업 공간·채점, 검색 측정, 측정 전 관문
 ├── services/fin_service/     장애 대상 서비스 (1주차 Day 2). Agent는 이 폴더만 본다
-├── eval/incidents/           장애 시나리오 정답·채점 기준 (Agent가 볼 수 없는 위치)
+├── eval/
+│   ├── incidents/            장애 시나리오 정답·채점 기준 (Agent가 볼 수 없는 위치)
+│   ├── retrieval/            검색 평가 질의·정답
+│   └── reviews/              측정 전 설계 검토 기록
 ├── knowledge/                런북 · 과거 장애 보고서 (1주차 Day 4)
 ├── data/
 └── docs/
