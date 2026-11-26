@@ -53,7 +53,8 @@ def provenance() -> dict:
 
     return {
         "git_commit": git("rev-parse", "--short", "HEAD"),
-        "git_dirty": bool(git("status", "--porcelain")),
+        # 결과 폴더 자체는 제외한다 (이전 측정 결과 파일 때문에 항상 '변경 있음'으로 찍히지 않게)
+        "git_dirty": bool(git("status", "--porcelain", "--", ".", ":(exclude)data/eval/retrieval")),
         "scenarios_sha256": _sha256(incidents.SCENARIOS_FILE),
         "law_queries_sha256": _sha256(LAW_QUERIES),
         "versions": {p: version(p) for p in ("rank-bm25", "kiwipiepy", "sentence-transformers")},
