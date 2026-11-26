@@ -48,3 +48,13 @@ def test_code_gold_matches_fresh_injection_diff():
     fresh = {c["id"]: c["gold"] for c in rb.code_cases()}
     for r in (r for r in RESULTS if r["task"] == "code"):
         assert {row["id"]: row["gold"] for row in r["rows"]} == fresh
+
+
+def test_baseline_doc_table_matches_runs():
+    from secure_fin_agent.eval import baseline
+    runs = baseline.load_runs()
+    if not [r for r in runs if r["complete"]]:
+        pytest.skip("기준선 결과 없음")
+    text = baseline.DOC.read_text(encoding="utf-8")
+    table = text[text.index(baseline.BEGIN) + len(baseline.BEGIN):text.index(baseline.END)].strip()
+    assert table == baseline.render_markdown(runs), "기준선 표를 손으로 고쳤거나 결과가 바뀜 → baseline report"

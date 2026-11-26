@@ -61,6 +61,15 @@ def test_no_service_function_names_in_knowledge(path):
     assert not found, f"{path}: 함수 이름 노출 {found}"
 
 
+MODULE_LEVEL_CAUSES = {"VAT_RATE", "Won"}  # 함수가 아닌 원인(상수·타입 별칭). 함수 이름 검사에 걸리지 않으므로 따로 본다
+
+
+@pytest.mark.parametrize("path", sorted(TEXTS))
+def test_no_module_level_cause_names_in_knowledge(path):
+    found = sorted(n for n in MODULE_LEVEL_CAUSES if re.search(rf"(?<![\w.]){n}(?!\w)", TEXTS[path]))
+    assert not found, f"{path}: 원인 이름 노출 {found}"
+
+
 @pytest.mark.parametrize("path", sorted(TEXTS))
 def test_no_eval_artifacts_in_knowledge(path):
     for marker in ("scenarios.yaml", "expected_failures", "시나리오 0", "시나리오 1", "root_cause"):

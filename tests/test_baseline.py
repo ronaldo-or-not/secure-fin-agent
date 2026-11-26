@@ -70,14 +70,73 @@ def test_broken_patch_is_graded_as_error_not_crash(tmp_path):
     assert (out["passed"], out["status"]) == (False, "error")
 
 
-def test_summary_and_table():
-    rows = [{"cause_ok": True, "fix_ok": False, "patch": "applied", "parse_error": None, "latency_s": 10},
-            {"cause_ok": False, "fix_ok": False, "patch": "edit0: x", "parse_error": None, "latency_s": 20}]
+def test_summary_counts():
+    rows = [{"cause_ok": True, "cause_related": True, "fix_ok": False, "patch": "applied", "parse_error": None,
+             "latency_s": 10, "status": "ok"},
+            baseline.error_row("02", RuntimeError("timeout"))]
     s = baseline.summarize(rows)
-    assert (s["cause_acc"], s["fix_rate"], s["patch_applied"], s["avg_latency_s"]) == (0.5, 0.0, 1, 15.0)
-    table = baseline.render_markdown([{"mode": "llm_only", "summary": s,
-                                       "provenance": {"model": "m", "git_commit": "abc"}}])
-    assert "| llm_only | m | 1/2 | 0/2 | 1/2 | 0 | 15.0 | abc |" in table
+    assert (s["cause_acc"], s["fix_rate"], s["patch_applied"], s["errors"], s["cause_related"]) == (0.5, 0.0, 1, 1, 1)
+
+
+def _run(mode, run, commit="abc", digest="d1", rows=None):
+    rows = rows or [{"id": "01", "cause_ok": True, "fix_ok": True, "cause_related": True},
+                    {"id": "02", "cause_ok": False, "fix_ok": False, "cause_related": False}]
+    summary = {"n": 2, "cause_acc": 0.5, "cause_related": 1, "fix_rate": 0.5, "patch_applied": 1, "parse_errors": 0,
+               "cause_unmapped": 0, "errors": 0, "avg_latency_s": 1.0}
+    return {"mode": mode, "run": run, "complete": True, "rows": rows, "summary": summary,
+            "provenance": {"git_commit": commit, "model_digest": digest, "prompt_version": "b2", "model": "m"}}
+
+
+def test_render_tables_and_rerun_agreement():
+    flipped = [{"id": "01", "cause_ok": False, "fix_ok": True, "cause_related": False},
+               {"id": "02", "cause_ok": False, "fix_ok": False, "cause_related": False}]
+    md = baseline.render_markdown([_run("llm_only", 1), _run("rag", 1), _run("llm_only", 2, rows=flipped)])
+    assert "| llm_only | 1/2 | 1/2 | 1/2 |" in md
+    assert "| 01 | O / O | X / O | O / O |" in md  # llm_only run1, run2, rag run1
+    assert "- llm_only: run1 대 run2 1/2 ['01']" in md
+    assert "| llm_only | 1 | 0 | 0 | 1 |" in md  # 2x2
+
+
+def test_render_refuses_mixed_conditions():
+    with pytest.raises(ValueError, match="다름"):
+        baseline.render_markdown([_run("llm_only", 1), _run("rag", 1, commit="zzz")])
+
+
+def test_next_run_path_never_overwrites(tmp_path, monkeypatch):
+    monkeypatch.setattr(baseline, "OUT_DIR", tmp_path)
+    first = baseline.next_run_path("llm_only", "abc")
+    first.write_text("x")
+    assert baseline.next_run_path("llm_only", "abc").name.endswith("__run2.jsonl")
+
+
+@pytest.mark.parametrize("file,function,expected", [
+    ("tax.py", "VAT_RATE", "fin_service/tax.py::<module>"),
+    ("./fin_service/fx.py", "FxRates.quote()", "fin_service/fx.py::FxRates.quote"),
+    ("fin_service/tax.py", "fin_service.tax.vat_from_supply", "fin_service/tax.py::vat_from_supply"),
+    ("fin_service/tax.py", "tax.vat_from_supply", "fin_service/tax.py::vat_from_supply"),
+])
+def test_cause_name_normalization(ws, file, function, expected):
+    assert baseline.cause_chunk({"root_cause": {"file": file, "function": function}}, ws) == expected
+
+
+def test_cause_related_for_function_using_changed_constant(ws):
+    gold = baseline.gold_for(incidents.load_scenarios()["01"])
+    pred = {"root_cause": {"file": "fin_service/tax.py", "function": "vat_from_supply"}}
+    chunk = baseline.cause_chunk(pred, ws)
+    assert not baseline.cause_correct(pred, chunk, gold, ws) and baseline.cause_related(pred, chunk, gold, ws)
+    other = {"root_cause": {"file": "fin_service/tax.py", "function": "corporate_tax_filing_deadline"}}
+    assert not baseline.cause_related(other, baseline.cause_chunk(other, ws), gold, ws)
+
+
+def test_apply_patch_rejects_non_python_and_bad_items(ws):
+    assert "py만" in baseline.apply_patch(ws, [{"file": "fin_service/data/fx_rates.json", "find": "a", "replace": "b"}])
+    assert "형식 오류" in baseline.apply_patch(ws, ["문자열 수정안"])
+
+
+def test_gate_targets_cover_grading_inputs():
+    names = {p.name for p in baseline.gate_targets()}
+    assert {"expected_failures.json", "scenarios.yaml", "fin_service", "knowledge", "sandbox.py", "code_chunker.py",
+            "incidents.py", "baseline.py"} <= names
 
 
 def test_pilot_is_not_an_eval_scenario():

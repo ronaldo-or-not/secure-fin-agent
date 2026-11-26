@@ -36,7 +36,20 @@ class PreflightError(Exception):
 
 
 def sha256(path: Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    """파일이면 내용의 해시, 폴더면 git이 추적하는 파일 전체(경로 + 내용)의 해시.
+
+    폴더를 대상으로 쓰는 이유: 채점에 쓰는 서비스 코드·테스트 전체가 검토 후에 바뀌면 다시 검토해야 하기 때문이다
+    (Day 7 설계 검토: 처음 대상 목록은 숨긴 테스트·서비스 테스트·채점기를 빠뜨려서, 결과를 본 뒤 바꿔도 관문이 못 막았음).
+    """
+    path = Path(path)
+    if path.is_file():
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    files = subprocess.run(["git", "ls-files", "-z", "--", str(path)], cwd=PROJECT_ROOT, capture_output=True,
+                           check=True).stdout.decode().split("\0")
+    h = hashlib.sha256()
+    for rel in sorted(f for f in files if f):
+        h.update(rel.encode() + b"\0" + hashlib.sha256((PROJECT_ROOT / rel).read_bytes()).digest())
+    return h.hexdigest()
 
 
 def _rel(path: Path) -> str:

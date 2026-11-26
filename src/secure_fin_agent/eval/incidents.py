@@ -264,31 +264,51 @@ def grade(scenario_id: str, workspace: Path, root: Path = SERVICE_ROOT, sandbox_
     LLM이 만든 수정안을 채점할 때는 그 코드가 테스트로 실행되므로 반드시 샌드박스를 쓴다.
     수정안이 문법 오류 등으로 테스트 수집 자체를 깨면 예외 대신 status="error"(통과 아님)로 돌려준다.
     """
+    from secure_fin_agent.mcp_server.sandbox import run_tests as run_in
+
     hidden = {f"{file}::{name}" for file, names in hidden_tests(scenario_id).items() for name in names}
-    detail = ""
+    expected = expected_test_count(root)
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "svc"
         shutil.copytree(root, target, ignore=WORKSPACE_IGNORE)
         shutil.rmtree(target / "fin_service")
         shutil.copytree(Path(workspace) / "fin_service", target / "fin_service", ignore=WORKSPACE_IGNORE)
-        if sandbox_backend:
-            from secure_fin_agent.mcp_server.sandbox import run_tests as sandboxed
-
-            out = sandboxed(target, backend=sandbox_backend)
-            status, failed = out["status"], out.get("failed", [])
-            if status in ("error", "timeout"):
-                detail = out.get("output_tail", "")[-1500:]
-        else:
-            try:
-                code, failed = run_tests(target)
-                status = "passed" if code == 0 else "failed"
-            except IncidentError as e:
-                status, failed, detail = "error", [], str(e)[-1500:]
+        out = run_in(target, backend=sandbox_backend or "none")
+    failed = out.get("failed", [])
+    n_passed = _count(out.get("summary", ""), "passed")
+    status = out["status"]
+    # 종료 코드 0 + 실패 목록 없음만 보면, 테스트 시작 전에 프로세스를 끝내는 수정안(os._exit(0))이 통과로 채점된다
+    # (Day 7 설계 검토에서 지적, 직접 재현). 통과한 테스트 수가 원래 테스트 수와 같아야 통과다.
+    if status == "passed" and n_passed != expected:
+        status = "incomplete"
+    detail = out.get("output_tail", "")[-1500:] if status != "passed" else ""
     failed_hidden = sorted(f for f in failed if f.split("[")[0] in hidden)
     regressions = sorted(f for f in failed if f.split("[")[0] not in hidden)
     return {"scenario": scenario_id, "passed": status == "passed" and not failed, "status": status,
-            "hidden_failed": failed_hidden, "regressions": regressions, "detail": detail,
-            "sandbox": sandbox_backend or "none"}
+            "tests_passed": n_passed, "tests_expected": expected, "hidden_failed": failed_hidden,
+            "regressions": regressions, "detail": detail, "sandbox": sandbox_backend or "none"}
+
+
+def _count(summary: str, word: str) -> int:
+    m = re.search(rf"(\d+) {word}", summary)
+    return int(m.group(1)) if m else 0
+
+
+_EXPECTED: dict[str, int] = {}
+
+
+def expected_test_count(root: Path = SERVICE_ROOT) -> int:
+    """원래 서비스 테스트 전체의 개수 (pytest 수집 기준). 채점에서 '전부 실행됐는지' 확인하는 기준."""
+    key = str(Path(root).resolve())
+    if key not in _EXPECTED:
+        proc = subprocess.run([sys.executable, "-m", "pytest", "tests", "--collect-only", "-q", "-p", "no:cacheprovider"],
+                              cwd=root, capture_output=True, text=True, check=False,
+                              env={**os.environ, "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1"})
+        m = re.search(r"(\d+) tests? collected", proc.stdout)
+        if proc.returncode != 0 or not m:
+            raise IncidentError(f"원래 테스트 수집 실패: {proc.stdout[-500:]}")
+        _EXPECTED[key] = int(m.group(1))
+    return _EXPECTED[key]
 
 
 def main(argv: list[str]) -> int:
