@@ -34,6 +34,8 @@
 ## 4. 안전
 
 - 커밋은 사용자가 요청할 때만, 항상 `make check && git commit ...` 으로 묶는다 (점검이 실패하면 커밋되지 않게).
+  **`make check | grep ... && git commit` 처럼 파이프를 끼우지 않는다.** 파이프의 종료 코드는 마지막 명령(grep)의 것이라
+  점검이 실패해도 커밋된다 (Day 5에 실제로 일어남). 출력을 줄이려면 `make check > /tmp/check.log 2>&1 && git commit ...; tail /tmp/check.log`.
 - `.env`, `.server.mk`, 키 파일은 커밋·출력·서버 전송 금지. API 키 값을 화면에 찍지 않는다.
 - 공용 GPU 서버: Ollama는 11500 포트 (11434는 다른 사용자). 디스크가 거의 차 있으므로 큰 다운로드는 사용자 허락 후.
   내가 연 SSH 터널은 끝나면 닫는다.
