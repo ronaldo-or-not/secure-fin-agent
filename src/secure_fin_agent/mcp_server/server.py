@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import os
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -62,8 +63,21 @@ def workspace() -> Workspace:
     return Workspace(Path(root))
 
 
-@lru_cache(maxsize=1)
+_index_lock = threading.Lock()
+
+
 def index() -> SearchIndex:
+    """검색 색인. 처음 한 번만 만든다 (동시에 여러 요청이 와도 잠금으로 한 번만).
+
+    GPU 서버에서 법령 1,359개 등을 임베딩하는 데 약 2분 걸린다 (Day 6 측정: 첫 검색 응답 126~209초).
+    그래서 서버 시작과 동시에 백그라운드에서 만들기 시작한다 (__main__ 참고).
+    """
+    with _index_lock:
+        return _build_index()
+
+
+@lru_cache(maxsize=1)
+def _build_index() -> SearchIndex:
     retrieval = os.environ.get("SFA_RETRIEVAL", "vector")
     encoder = None
     if retrieval == "vector":
@@ -82,7 +96,7 @@ def index() -> SearchIndex:
 def search_knowledge(query: str, top_k: int = 5) -> dict:
     """사내 런북(장애 유형별 대응 절차)과 과거 장애 보고서에서 증상과 관련된 문서 조각을 찾는다.
     장애 알림을 받으면 가장 먼저 사용해서 정책 값(한도·수수료·환율 규칙), 확인 순서, 비슷한 과거 사례를 확인한다.
-    keyword_matches(단어 일치)와 semantic_matches(의미 유사)를 따로 돌려준다. 둘이 다른 것을 찾을 수 있으니 둘 다 본다."""
+    semantic_matches(의미 유사, 주 결과)와 keyword_matches(단어 일치, 상위 3개)를 돌려준다."""
     return index().search_knowledge(query, _top_k(top_k))
 
 
@@ -97,10 +111,11 @@ def search_regulation(query: str, top_k: int = 5) -> dict:
 
 @mcp.tool(annotations=READ_ONLY)
 @agent_visible_errors
-def search_code(query: str, top_k: int = 5) -> dict:
+def search_code(query: str, top_k: int = 8) -> dict:
     """작업 공간의 서비스 코드를 함수·메서드 단위로 검색한다. 결과 id는 '파일::함수' 형식이다
-    (예: fin_service/transfer.py::TransferService.transfer). keyword_matches와 semantic_matches를 따로 돌려준다.
-    한국어 증상과 영어 코드는 단어가 겹치지 않을 수 있어서 semantic_matches만 찾는 경우가 있다. 찾은 뒤 read_code로 본문을 읽는다."""
+    (예: fin_service/transfer.py::TransferService.transfer). semantic_matches(의미 유사, 주 결과)와
+    keyword_matches(단어·식별자 일치, 상위 3개)를 돌려준다. 한국어 증상과 영어 코드는 단어가 겹치지 않는 경우가 많아서
+    semantic_matches를 먼저 본다. 함수 이름을 알면 keyword로도 잡힌다. 찾은 뒤 read_code로 본문을 읽는다."""
     return index().search_code(query, _top_k(top_k))
 
 
@@ -130,4 +145,5 @@ def run_tests(selectors: list[str] | None = None) -> dict:
 
 
 if __name__ == "__main__":
+    threading.Thread(target=index, daemon=True, name="index-warmup").start()  # 첫 검색 대기를 줄인다
     mcp.run()

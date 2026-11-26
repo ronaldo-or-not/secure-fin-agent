@@ -2,8 +2,10 @@
 
 - 법령: 질의에 "법령명 제N조(의M)"이 있으면 그 조문을 먼저 정확히 찾아 맨 앞에 둔다 (평가 질의에는 조문 번호가 없었으므로
   측정과 무관한 결정적 규칙). 나머지는 벡터(bge-m3) 검색 (자연어 질의 11개에서 BM25보다 2개 더 찾음, 통계적으로는 구분 불가)
-- 코드: BM25와 벡터 결과를 **합치지 않고 따로** 준다. 둘이 서로 다른 시나리오를 찾았고 RRF로 합치면 오히려 나빠졌다
-- 런북·과거 장애 보고서: 측정하지 않았다. 코드와 같이 두 결과를 따로 준다 (어느 하나를 고를 근거가 없으므로)
+- 코드: 벡터 결과를 주로(semantic_matches, 상위 k개), BM25는 식별자 정확 일치용으로 상위 3개만(keyword_matches).
+  후보 수를 맞춘 비교에서 상위 10개 벡터 단독이 10/11, 합집합 5+5가 8/11이었다 (질의 11개, 같은 질의로 정한 잠정 결정).
+  RRF 하이브리드는 BM25가 놓친 것을 더 찾지 못해서 쓰지 않는다.
+- 런북·과거 장애 보고서: 측정하지 않았다. 코드와 같은 방식을 쓴다 (근거 없음, 2주차 측정 예정)
 
 retrieval="bm25" 는 임베딩 모델이 없는 개발 PC용이다. 이때 결과의 method가 bm25로 표시된다.
 retrieval="vector" 인데 인코더가 없으면 시작 단계에서 실패한다 (조용히 BM25로 바꾸지 않음).
@@ -64,11 +66,13 @@ class SearchIndex:
             if law_dir and law_dir.exists() else []
         self.laws = _Corpus(laws, enc, model) if laws else None
 
+    KEYWORD_EXTRA = 3
+
     def _both(self, corpus: _Corpus, q: str, k: int) -> dict:
-        out = {"keyword_matches": corpus.keyword(q, k), "method": self.retrieval}
-        if corpus.vector is not None:
-            out["semantic_matches"] = corpus.semantic(q, k)
-        return out
+        if corpus.vector is None:  # 개발 PC (임베딩 없음): BM25만, 결과에 method=bm25로 표시
+            return {"keyword_matches": corpus.keyword(q, k), "method": self.retrieval}
+        return {"semantic_matches": corpus.semantic(q, k), "keyword_matches": corpus.keyword(q, self.KEYWORD_EXTRA),
+                "method": self.retrieval}
 
     def search_code(self, q: str, k: int) -> dict:
         return self._both(self.code, q, k)

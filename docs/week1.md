@@ -96,7 +96,8 @@
 - [x] BM25 (한국어 형태소 + 코드 식별자 분해), 벡터·하이브리드(RRF) 구현 (가짜 인코더로 테스트)
 - [x] 평가 하네스: 버그 심은 코드에서 원인 찾기 11개 + 법령 질의 11개, 결과에 측정 커밋·라벨 해시 기록, 문서 표 자동 생성
 - [x] BM25 기준선 측정 → [embedding-benchmark.md](embedding-benchmark.md)
-- [x] 임베딩 3종 비교 (bge-m3 / KURE / multilingual-e5, 커밋 고정, GPU 서버) → 법령은 벡터(bge-m3), 코드는 두 검색기 병렬. 하이브리드(RRF)는 기각
+- [x] 임베딩 3종 비교 (bge-m3 / KURE / multilingual-e5, 커밋 고정, GPU 서버)
+- [x] 독립·적대적 검토 → 정답 v2(버그 주입으로 바뀐 청크), BM25 0점 청크 편향 수정, 재측정. 어느 방법도 통계적으로 구분 안 됨 → 잠정 결정: 법령 벡터, 코드 벡터 위주 ([측정](embedding-benchmark.md))
 
 **완료 기준**: 장애 11개 증상으로 검색했을 때 원인 코드가 상위 5개 안에 드는 비율
 
@@ -106,13 +107,14 @@
 
 > 공고 연결: MCP 서버로 툴 배포·연동
 
-- [ ] `search_knowledge(query)`: 런북·과거 장애 검색
-- [ ] `search_regulation(query)`: 금융규정·세법 조문 검색 (조항 인용)
-- [ ] `read_code(path, symbol)`, `find_references(symbol)`: 코드 읽기, 영향 범위
-- [ ] `run_tests(selection)`: `--network none` 샌드박스에서 테스트 실행, 결과 요약
-- [ ] MCP Inspector로 테스트
+- [x] `search_knowledge`, `search_code`: 벡터 위주 + BM25 보조 (Day 5 잠정 결정)
+- [x] `search_regulation`: 조문 검색, "법령명 제N조" 정확 인용은 맨 앞
+- [x] `read_code(path, symbol)`, `find_references(symbol)`: 작업 공간 밖·숨김 파일·심볼릭 링크 탈출 거부
+- [x] `run_tests(selectors)`: bwrap 샌드박스(네트워크·홈 폴더 차단, 작업 공간 읽기 전용). Docker `--network none`은 서버에 권한이 없어 bwrap으로 대체
+- [x] MCP 프로토콜로 끝까지 테스트 (Inspector 대신 자동화된 stdio 클라이언트 테스트), GPU 서버 실제 설정(bge-m3 + bwrap)에서 6개 모두 정상 응답
+- [ ] 임베딩 디스크 캐시 (첫 검색 70~200초)
 
-**완료 기준**: 툴 5개 정상 응답, `run_tests`가 외부 통신 없이 동작
+**완료 기준**: 툴 5개 정상 응답, `run_tests`가 외부 통신 없이 동작 → 6개 정상 응답, 외부·localhost 통신 차단을 대조군과 함께 확인
 
 ---
 

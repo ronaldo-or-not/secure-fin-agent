@@ -164,7 +164,8 @@ def test_vector_without_encoder_fails_loudly(ws_root):
 def test_search_reports_method_and_both_lists(ws_root):
     idx = SearchIndex(ws_root, PROJECT_ROOT / "knowledge", None, "vector", FakeEncoder())
     out = idx.search_code("이체 한도", 3)
-    assert out["method"] == "vector" and len(out["keyword_matches"]) == 3 and len(out["semantic_matches"]) == 3
+    assert out["method"] == "vector" and len(out["semantic_matches"]) == 3 and len(out["keyword_matches"]) <= 3
+    assert len(idx.search_code("이체 한도", 8)["keyword_matches"]) <= 3  # BM25는 보조로 3개까지만
     bm = SearchIndex(ws_root, PROJECT_ROOT / "knowledge", None, "bm25")
     out = bm.search_knowledge("이체 한도", 3)
     assert out["method"] == "bm25" and "semantic_matches" not in out
