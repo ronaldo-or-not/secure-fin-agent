@@ -369,6 +369,15 @@ def render_markdown(runs: list[dict]) -> str:
         c = [sum(1 for x in rows if x["cause_ok"] == a and x["fix_ok"] == b) for a, b in
              ((True, True), (True, False), (False, True), (False, False))]
         lines.append(f"| {r['mode']} | " + " | ".join(map(str, c)) + " |")
+    # 사후 분석: 측정 후에 발견한 채점 규칙의 구멍. 주 지표는 위 표(측정 전 규칙) 그대로 둔다
+    lines += ["", ("**사후 분석 (측정 후 발견, 주 지표 아님)**: 클래스 이름 없이 메서드 이름만 답한 경우"
+                   "(예: `_check_limits`)를 정규화 규칙이 `TransferService._check_limits`로 연결하지 못해 '이름 불일치'로 "
+                   "오답 처리됐다. 같은 파일 안에서 그 이름의 메서드가 하나뿐이면 연결했을 때의 원인 엄격 정답 수:"), "",
+              "| 조건 | 측정 전 규칙 (주 지표) | 메서드 이름 연결 시 (사후) | 연결된 시나리오 |", "|---|---|---|---|"]
+    for r in main:
+        extra = [row["id"] for row in r["rows"] if not row["cause_ok"] and posthoc_bare_method_ok(row)]
+        n_ok = sum(bool(row["cause_ok"]) for row in r["rows"])
+        lines.append(f"| {r['mode']} | {n_ok}/{len(r['rows'])} | {n_ok + len(extra)}/{len(r['rows'])} | {extra} |")
     # 같은 조건 반복 실행 일치도
     reps = [m for m in MODES if (m, 2) in by]
     if reps:
@@ -378,6 +387,21 @@ def render_markdown(runs: list[dict]) -> str:
                        != (by[(m, 2)][i]["cause_ok"], by[(m, 2)][i]["fix_ok"])]
             lines.append(f"- {m}: run1 대 run2 {len(changed)}/{len(ids)} {changed}")
     return "\n".join(lines)
+
+
+def posthoc_bare_method_ok(row: dict) -> bool:
+    """사후 분석 전용 (측정 후 발견). 메서드 이름만 답했고, 그 파일에 그 이름으로 끝나는 메서드 청크가 하나뿐이며,
+    그 청크가 정답이면 True. 주 지표(cause_ok)를 바꾸지 않는다. 다음 측정에서는 정규화 규칙에 넣고 다시 검토받는다."""
+    try:
+        file, name = (row.get("parsed") or {})["root_cause"]["file"], row["parsed"]["root_cause"]["function"]
+    except (KeyError, TypeError):
+        return False
+    file, name = str(file).strip().removeprefix("./"), str(name).strip().removesuffix("()")
+    if "." in name or row.get("predicted_chunk") is not None:
+        return False
+    candidates = [c.chunk_id for c in chunk_package(incidents.SERVICE_ROOT) if c.chunk_id.startswith(f"{file}::")
+                  and c.chunk_id.endswith(f".{name}")]
+    return len(candidates) == 1 and candidates[0] in row["gold"]["chunks"]
 
 
 def write_report() -> None:
