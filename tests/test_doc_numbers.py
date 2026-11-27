@@ -65,26 +65,30 @@ from secure_fin_agent.eval import mutation_guards as mg
 
 GUARDS = __import__("json").loads(mg.RESULT_FILE.read_text(encoding="utf-8")) if mg.RESULT_FILE.exists() else None
 needs_guards = pytest.mark.skipif(GUARDS is None, reason="방어 코드 뮤테이션 결과 없음")
+GUARD_RUNS = {run: __import__("json").loads(path.read_text(encoding="utf-8"))
+              for run, (path, _, _) in mg.RUNS.items() if path.exists()}
 
 
-@needs_guards
-def test_guard_mutation_table_matches_results():
+@pytest.mark.parametrize("run", sorted(GUARD_RUNS))
+def test_guard_mutation_table_matches_results(run):
+    _, begin, end = mg.RUNS[run]
     text = mg.DOC.read_text(encoding="utf-8")
-    table = text[text.index(mg.BEGIN) + len(mg.BEGIN):text.index(mg.END)].strip()
-    assert table == mg.render_markdown(GUARDS), "표를 손으로 고쳤거나 결과가 바뀜 → mutation_guards report"
+    table = text[text.index(begin) + len(begin):text.index(end)].strip()
+    assert table == mg.render_markdown(GUARD_RUNS[run]), "표를 손으로 고쳤거나 결과가 바뀜 → mutation_guards report"
 
 
-@needs_guards
-def test_guard_mutation_results_match_current_code_and_are_consistent():
-    for src, sha in GUARDS["sources_sha256"].items():
+@pytest.mark.parametrize("run", sorted(GUARD_RUNS))
+def test_guard_mutation_results_match_current_code_and_are_consistent(run):
+    g = GUARD_RUNS[run]
+    for src, sha in g["sources_sha256"].items():
         assert mg._sha256(mg.PROJECT_ROOT / src) == sha, f"{src}가 측정 후 바뀜 → 다시 측정"
-    assert set(GUARDS["survivors"]) == {n for n, s in GUARDS["statuses"].items() if s == "survived"}
-    assert "not checked" not in GUARDS["statuses"].values()
-    for s in GUARDS["survivors"].values():
+    assert set(g["survivors"]) == {n for n, s in g["statuses"].items() if s == "survived"}
+    assert "not checked" not in g["statuses"].values()
+    for s in g["survivors"].values():
         assert s["string_only"] == mg.string_only(s["minus"], s["plus"])
-    # 전체 실행 뒤 다시 돌린 변형: 기준에서 생존이었어야 하고, 기록 당시 테스트가 지금 테스트와 같아야 한다
-    if fu := GUARDS.get("followup"):
-        assert set(fu["rerun_killed"]) | set(fu["rerun_survived"]) <= set(GUARDS["survivors"])
+    # 전체 실행 뒤 다시 돌린 변형: 기준에서 생존이었어야 한다
+    if fu := g.get("followup"):
+        assert set(fu["rerun_killed"]) | set(fu["rerun_survived"]) <= set(g["survivors"])
         assert not set(fu["rerun_killed"]) & set(fu["rerun_survived"])
         # tests_sha256는 기록 당시 값(정보용). 테스트는 계속 늘어나므로 지금 파일과의 일치는 강제하지 않는다
         assert set(fu["tests_sha256"]) == set(mg.TESTS + mg.COPIED_HELPERS)

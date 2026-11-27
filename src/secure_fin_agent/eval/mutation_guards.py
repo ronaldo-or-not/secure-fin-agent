@@ -23,9 +23,15 @@ from pathlib import Path
 
 from secure_fin_agent.config import PROJECT_ROOT
 
-RESULT_FILE = PROJECT_ROOT / "eval" / "mutation" / "guards.json"
+# 실행마다 결과 파일과 문서 표 위치가 따로 있다. 이전 결과를 덮지 않고 나란히 둔다 (데이터를 빼지 않는다, CLAUDE.md §1)
+RUNS = {
+    "mac-before": (PROJECT_ROOT / "eval" / "mutation" / "guards.json", "<!-- guards:begin -->", "<!-- guards:end -->"),
+    "linux-after": (PROJECT_ROOT / "eval" / "mutation" / "guards-linux.json",
+                    "<!-- guards-linux:begin -->", "<!-- guards-linux:end -->"),
+}
+RESULT_FILE = RUNS["mac-before"][0]
 DOC = PROJECT_ROOT / "docs" / "mutation-report.md"
-BEGIN, END = "<!-- guards:begin -->", "<!-- guards:end -->"
+BEGIN, END = RUNS["mac-before"][1:]
 SOURCES = ["src/secure_fin_agent/mcp_server/workspace.py", "src/secure_fin_agent/agent/graph.py",
            "src/secure_fin_agent/orchestrator/states.py", "src/secure_fin_agent/orchestrator/store.py",
            "src/secure_fin_agent/orchestrator/worker.py", "src/secure_fin_agent/eval/incidents.py"]
@@ -135,13 +141,14 @@ def _statuses() -> dict[str, str]:
             if (m := LINE.match(line))}
 
 
-def collect(fresh: bool = False) -> dict:
+def collect(fresh: bool = False, run: str = "mac-before") -> dict:
     """fresh=True: mutants/를 지우고 전체를 다시 돌린 직후 (make mutation-guards). 기존 결과와 달라도 새 기준으로 쓴다."""
     statuses = _statuses()
     if not statuses:
         raise SystemExit("mutmut 결과 없음 (먼저 uv run mutmut run)")
-    if RESULT_FILE.exists() and not fresh:
-        old = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    out_file = RUNS[run][0]
+    if out_file.exists() and not fresh:
+        old = json.loads(out_file.read_text(encoding="utf-8"))
         same_code = all(_sha256(PROJECT_ROOT / s) == h for s, h in old["sources_sha256"].items())
         if same_code and old["statuses"] != statuses:
             # 독립 검토 지적: 전체 실행 뒤 일부 변형만 다시 돌린 상태를 collect하면 '테스트 추가 전' 표에 섞여 들어간다
@@ -156,13 +163,15 @@ def collect(fresh: bool = False) -> dict:
         minus = " ".join(ln[1:].strip() for ln in diff if ln.startswith("-"))
         plus = " ".join(ln[1:].strip() for ln in diff if ln.startswith("+"))
         survivors[name] = {"minus": minus, "plus": plus, "string_only": string_only(minus, plus)}
-    git = subprocess.run(["git", "status", "--porcelain"], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
+    # 추적 중인 파일의 변경만 본다 (서버의 측정 결과 폴더처럼 git에 없는 파일은 코드 상태와 무관)
+    git = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
     result = {"tool": "mutmut 3.8.1", "commit": commit.strip(), "git_dirty": bool(git.strip()),
               "sources_sha256": {s: _sha256(PROJECT_ROOT / s) for s in SOURCES},
               "statuses": dict(sorted(statuses.items())), "survivors": survivors}
-    RESULT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    RESULT_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    result["run"] = run
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    out_file.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return result
 
 
@@ -226,15 +235,21 @@ def render_markdown(result: dict) -> str:
 
 
 def report() -> None:
-    result = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    """결과 파일이 있는 실행마다 문서의 해당 표를 다시 만든다."""
     text = DOC.read_text(encoding="utf-8")
-    start, end = text.index(BEGIN) + len(BEGIN), text.index(END)
-    DOC.write_text(text[:start] + "\n" + render_markdown(result) + "\n" + text[end:], encoding="utf-8")
-    print(render_markdown(result))
+    for run, (path, begin, end) in RUNS.items():
+        if not path.exists():
+            continue
+        table = render_markdown(json.loads(path.read_text(encoding="utf-8")))
+        start, stop = text.index(begin) + len(begin), text.index(end)
+        text = text[:start] + "\n" + table + "\n" + text[stop:]
+        print(f"[{run}]\n{table}\n")
+    DOC.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "followup":
         followup(sys.argv[2:])
     else:
-        {"collect": lambda: collect(fresh="--fresh" in sys.argv), "report": report}[sys.argv[1]]()
+        run = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv else "mac-before"
+        {"collect": lambda: collect(fresh="--fresh" in sys.argv, run=run), "report": report}[sys.argv[1]]()
