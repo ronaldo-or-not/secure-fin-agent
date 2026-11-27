@@ -53,9 +53,33 @@ def test_no_host_directories_mounted():
 
 def test_secrets_come_from_env_file_not_compose():
     text = (PROJECT_ROOT / "docker" / "compose.pipeline.yaml").read_text(encoding="utf-8")
-    for key in ("MM_DB_PASSWORD", "N8N_ENCRYPTION_KEY", "REDIS_PASSWORD"):
+    for key in ("MM_DB_PASSWORD", "N8N_ENCRYPTION_KEY", "REDIS_PASSWORD", "API_TOKEN"):
         assert "${" + key in text  # 값이 아니라 변수로만
     assert not re.search(r"PASSWORD:\s*[\"']?[A-Za-z0-9]{8,}", text.replace("${", ""))
+
+
+def test_no_secret_in_command_line():
+    # 명령줄 인자는 호스트 `ps`에 모든 사용자에게 보인다 (Day 9 검토: Redis --requirepass)
+    for name, svc in SERVICES.items():
+        for part in (svc.get("command") or []) + (svc.get("entrypoint") or []):
+            assert "${" not in str(part), f"{name}: 명령줄에 비밀값 변수 ({part})"
+    assert "requirepass ${REDIS_PASSWORD" in COMPOSE["configs"]["redis_conf"]["content"]
+
+
+def test_api_not_exposed_on_host_and_requires_token():
+    # 같은 서버의 다른 사용자도 127.0.0.1에 접근할 수 있다 → 접수 API는 호스트 포트 없음 + 토큰
+    exposed = " ".join(SERVICES["proxy"]["ports"]) + COMPOSE["configs"]["proxy_conf"]["content"]
+    assert "api:8000" not in exposed and "11540" not in exposed
+    assert "API_TOKEN" in SERVICES["api"]["environment"]
+
+
+def test_shared_server_resource_limits():
+    for name, svc in SERVICES.items():
+        assert svc.get("mem_limit"), f"{name}: 메모리 상한 없음"
+        assert svc.get("pids_limit"), f"{name}: 프로세스 수 상한 없음"
+        assert "no-new-privileges:true" in svc.get("security_opt", []), f"{name}: 권한 상승 금지 없음"
+    conf = COMPOSE["configs"]["redis_conf"]["content"]
+    assert "maxmemory " in conf and "maxmemory-policy noeviction" in conf  # 가득 차면 쓰기 거부 (장애 기록을 지우지 않음)
 
 
 def test_secret_file_is_gitignored_and_not_synced():
@@ -64,6 +88,8 @@ def test_secret_file_is_gitignored_and_not_synced():
     # rsync --delete가 서버에만 있는 비밀 파일을 지우지 않게 (지우면 DB 비밀번호를 잃음)
     sync = make[make.index("sync-server:"):].split("\n\n")[0]
     assert "--exclude .env.pipeline" in sync
+    assert "--exclude 'data/index/embeddings'" in sync  # 서버에서 만든 임베딩 캐시 (Mac에는 없음)
+    assert "--filter 'protect data/eval/**'" in sync     # 서버에서 만든 측정 결과 (Day 10에 한 번 지워짐)
 
 
 def test_telemetry_off_for_closed_network():

@@ -48,9 +48,14 @@ check-server:
 sync-server: check-server
 	rsync -az --delete -e "ssh -p $(SERVER_PORT)" \
 	  --exclude .env --exclude .env.pipeline --exclude .server.mk --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
-	  --exclude 'data/raw/*' --exclude 'data/outbox/*' --exclude 'data/inbox/*' \
+	  --exclude 'data/raw/*' --exclude 'data/outbox/*' --exclude 'data/inbox/*' --exclude 'data/index/embeddings' \
 	  --exclude 'data/processed/*' --exclude 'data/index/*' --exclude 'data/transfer/*' --exclude 'models/*' \
+	  --filter 'protect data/eval/**' \
 	  ./ $(SERVER):~/secure-fin-agent/
+# protect: 서버에서 만든 측정 결과는 Mac에 없어도 지우지 않는다 (Day 10: --delete가 첫 PILOT 실행 기록을 지움)
+
+fetch-results: check-server  ## [Mac] 서버의 측정 결과(data/eval)를 가져온다 (지우지 않음)
+	rsync -az -e "ssh -p $(SERVER_PORT)" $(SERVER):~/secure-fin-agent/data/eval/ ./data/eval/
 
 fin-run:          ## 장애 대상 서비스 실행 (http://localhost:8100/docs)
 	uv run uvicorn fin_service.main:app --app-dir services/fin_service --port 8100
@@ -78,6 +83,11 @@ mutation:         ## fin-service 뮤테이션 테스트 (결과: make mutation-r
 
 mutation-results:
 	cd services/fin_service && ../../.venv/bin/mutmut results
+
+mutation-guards:   ## 방어 코드(작업 공간·Agent 그래프·장애 큐·채점기) 뮤테이션 테스트 → eval/mutation/guards.json, 보고서 표
+	rm -rf mutants && uv run mutmut run --max-children 4
+	uv run python -m secure_fin_agent.eval.mutation_guards collect --fresh
+	uv run python -m secure_fin_agent.eval.mutation_guards report
 
 collect:          ## [수집망] 법령·FRED 수집 → data/raw/
 	uv run python -m secure_fin_agent.collect all

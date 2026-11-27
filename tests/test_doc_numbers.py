@@ -58,3 +58,45 @@ def test_baseline_doc_table_matches_runs():
     text = baseline.DOC.read_text(encoding="utf-8")
     table = text[text.index(baseline.BEGIN) + len(baseline.BEGIN):text.index(baseline.END)].strip()
     assert table == baseline.render_markdown(runs), "기준선 표를 손으로 고쳤거나 결과가 바뀜 → baseline report"
+
+
+# ── 방어 코드 뮤테이션 결과 (Day 10 늦은 검토) ─────────────────────
+from secure_fin_agent.eval import mutation_guards as mg
+
+GUARDS = __import__("json").loads(mg.RESULT_FILE.read_text(encoding="utf-8")) if mg.RESULT_FILE.exists() else None
+needs_guards = pytest.mark.skipif(GUARDS is None, reason="방어 코드 뮤테이션 결과 없음")
+
+
+@needs_guards
+def test_guard_mutation_table_matches_results():
+    text = mg.DOC.read_text(encoding="utf-8")
+    table = text[text.index(mg.BEGIN) + len(mg.BEGIN):text.index(mg.END)].strip()
+    assert table == mg.render_markdown(GUARDS), "표를 손으로 고쳤거나 결과가 바뀜 → mutation_guards report"
+
+
+@needs_guards
+def test_guard_mutation_results_match_current_code_and_are_consistent():
+    for src, sha in GUARDS["sources_sha256"].items():
+        assert mg._sha256(mg.PROJECT_ROOT / src) == sha, f"{src}가 측정 후 바뀜 → 다시 측정"
+    assert set(GUARDS["survivors"]) == {n for n, s in GUARDS["statuses"].items() if s == "survived"}
+    assert "not checked" not in GUARDS["statuses"].values()
+    for s in GUARDS["survivors"].values():
+        assert s["string_only"] == mg.string_only(s["minus"], s["plus"])
+    # 전체 실행 뒤 다시 돌린 변형: 기준에서 생존이었어야 하고, 기록 당시 테스트가 지금 테스트와 같아야 한다
+    if fu := GUARDS.get("followup"):
+        assert set(fu["rerun_killed"]) | set(fu["rerun_survived"]) <= set(GUARDS["survivors"])
+        assert not set(fu["rerun_killed"]) & set(fu["rerun_survived"])
+        # tests_sha256는 기록 당시 값(정보용). 테스트는 계속 늘어나므로 지금 파일과의 일치는 강제하지 않는다
+        assert set(fu["tests_sha256"]) == set(mg.TESTS + mg.COPIED_HELPERS)
+
+
+def test_string_only_classification():
+    assert mg.string_only('log.info("a %s", x)', 'log.info("XXa %sXX", x)')
+    assert not mg.string_only('if a > b:', 'if a >= b:')
+    assert not mg.string_only('f(x, "a")', 'f(None, "a")')
+    # f-string의 {} 안 식이 바뀌면 문구가 아니다 (독립 검토가 찾은 오분류)
+    assert not mg.string_only('x = f"a {state.get(1)} b"', 'x = f"a {None} b"')
+    assert mg.string_only('x = f"a {y} b"', 'x = f"XXa {y} bXX"')
+    assert mg.string_only("m = d['key']", "m = d['KEY']") and not mg.string_only('s = "a"', 's = "a"')
+    assert not mg.string_only('t = "가" + x', 't = "가" - x')
+    assert mg.module_of("secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_8") == "orchestrator/store.py"

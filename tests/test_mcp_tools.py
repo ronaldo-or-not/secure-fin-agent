@@ -134,7 +134,12 @@ def test_bwrap_blocks_network_hides_home_and_is_read_only(ws_root):
         "            socket.create_connection((host, port), timeout=3)\n\n"
         f"def test_home_hidden():\n    assert not pathlib.Path({str(marker)!r}).exists()\n\n"
         f"def test_workspace_read_only():\n    with pytest.raises(OSError):\n"
-        f"        pathlib.Path({str(ws_root / 'fin_service' / 'x.txt')!r}).write_text('x')\n")
+        f"        pathlib.Path({str(ws_root / 'fin_service' / 'x.txt')!r}).write_text('x')\n\n"
+        # Day 10: Agent가 쓴 재현 테스트가 샌드박스에서 돈다 → 정답(시나리오·숨긴 테스트 원본)을 읽을 수 없어야 한다
+        f"def test_answers_hidden():\n"
+        f"    for p in ({str(PROJECT_ROOT / 'eval' / 'incidents' / 'scenarios.yaml')!r},\n"
+        f"              {str(incidents.SERVICE_ROOT / 'tests')!r}):\n"
+        f"        assert not pathlib.Path(p).exists(), p\n")
     try:
         out = sandbox.run_tests(ws_root, ["tests/test_zz_sandbox.py"], backend="bwrap")
         assert out["status"] == "passed", out["output_tail"]
@@ -143,7 +148,8 @@ def test_bwrap_blocks_network_hides_home_and_is_read_only(ws_root):
         control = sandbox.run_tests(ws_root, ["tests/test_zz_sandbox.py"], backend="none")
         assert set(control["failed"]) == {"tests/test_zz_sandbox.py::test_no_network",
                                           "tests/test_zz_sandbox.py::test_home_hidden",
-                                          "tests/test_zz_sandbox.py::test_workspace_read_only"}, control["output_tail"]
+                                          "tests/test_zz_sandbox.py::test_workspace_read_only",
+                                          "tests/test_zz_sandbox.py::test_answers_hidden"}, control["output_tail"]
     finally:
         probe.unlink()
         marker.unlink()
@@ -199,7 +205,7 @@ def test_mcp_server_end_to_end(ws_root):
 
     names, res = asyncio.run(scenario())
     assert names == {"search_knowledge", "search_regulation", "search_code", "read_code", "find_references",
-                     "run_tests"}
+                     "run_tests", "apply_patch", "write_test", "revert_changes", "show_diff"}
     for name in ("search_knowledge", "search_code", "read_code", "find_references", "run_tests"):
         assert not res[name].is_error, (name, res[name].content)
     import json

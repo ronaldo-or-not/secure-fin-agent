@@ -72,7 +72,7 @@ def run_tests(workspace: Path, selectors: list[str] | None = None, backend: str 
     workspace = Path(workspace).resolve()
     selectors = selectors or ["tests"]
     for s in selectors:
-        if s != "tests" and (not SELECTOR_RE.match(s) or ".." in s):
+        if s != "tests" and (not SELECTOR_RE.fullmatch(s) or ".." in s):
             raise SandboxError(f"허용되지 않는 테스트 선택자: {s!r} (예: tests/test_tax.py::test_vat)")
     if backend == "bwrap":
         prefix = _bwrap_prefix(workspace)
@@ -82,7 +82,8 @@ def run_tests(workspace: Path, selectors: list[str] | None = None, backend: str 
         raise SandboxError(f"지원하지 않는 샌드박스: {backend!r}")
     cmd = [*prefix, sys.executable, "-m", "pytest", *selectors, "-q", "--tb=short", "-rfE", "-p", "no:cacheprovider"]
     env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(workspace), "PYTHONDONTWRITEBYTECODE": "1",
-           "HOME": str(Path.home()), "LANG": "C.UTF-8"}  # 부모 프로세스의 환경변수(키 등)를 넘기지 않는다
+           "HOME": str(Path.home()), "LANG": "C.UTF-8",
+           "COLUMNS": "400"}  # 요약 줄의 실패 이유가 화면 폭에 맞춰 잘리지 않게 (Day 10: "AssertionEr..."로 잘려 재현 판정 오류)  # 부모 프로세스의 환경변수(키 등)를 넘기지 않는다
     try:
         proc = subprocess.run(cmd, cwd=workspace, env=env, capture_output=True, text=True, timeout=timeout,
                               check=False)

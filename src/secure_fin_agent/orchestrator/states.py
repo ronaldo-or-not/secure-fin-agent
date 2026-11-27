@@ -25,7 +25,8 @@ class State(StrEnum):
 
 
 TRANSITIONS: dict[State, frozenset[State]] = {
-    State.RECEIVED: frozenset({State.ANALYZING}),
+    # 접수 → 실패: 시도 횟수를 올린 직후(분석 중으로 바꾸기 전) 워커가 죽기를 반복하면 접수 상태에서 상한을 넘는다
+    State.RECEIVED: frozenset({State.ANALYZING, State.FAILED}),
     State.ANALYZING: frozenset({State.ANALYZING, State.AWAITING_VERIFICATION, State.FAILED}),
     State.AWAITING_VERIFICATION: frozenset({State.AWAITING_APPROVAL, State.REJECTED}),
     State.AWAITING_APPROVAL: frozenset({State.APPROVED, State.REJECTED}),
@@ -34,6 +35,11 @@ TRANSITIONS: dict[State, frozenset[State]] = {
     State.REJECTED: frozenset(),
     State.FAILED: frozenset(),
 }
+
+
+TERMINAL = frozenset({State.DEPLOYED, State.REJECTED, State.FAILED})
+# 워커가 맡는 상태. 이 밖의 상태(검증 대기 이후)인 메시지가 다시 오면 이미 처리된 것이다
+WORKER_STATES = frozenset({State.RECEIVED, State.ANALYZING})
 
 
 class InvalidTransition(Exception):

@@ -26,6 +26,7 @@ from mcp.types import ToolAnnotations
 
 from secure_fin_agent.config import PROJECT_ROOT
 from secure_fin_agent.mcp_server import sandbox
+from secure_fin_agent.mcp_server import workspace as ws_tools
 from secure_fin_agent.mcp_server.search import EMBEDDING_MODEL, SearchIndex
 from secure_fin_agent.mcp_server.workspace import Workspace, WorkspaceError
 
@@ -79,16 +80,19 @@ def index() -> SearchIndex:
 @lru_cache(maxsize=1)
 def _build_index() -> SearchIndex:
     retrieval = os.environ.get("SFA_RETRIEVAL", "vector")
-    encoder = None
+    encoder = cache = None
     if retrieval == "vector":
-        from secure_fin_agent.retrieval.embed import sentence_transformer_encoder
+        from secure_fin_agent.retrieval.embed import EmbeddingCache, sentence_transformer_encoder
 
         encoder = sentence_transformer_encoder(EMBEDDING_MODEL)
+        cache_dir = Path(os.environ.get("SFA_EMBED_CACHE", PROJECT_ROOT / "data" / "index" / "embeddings"))
+        cache = EmbeddingCache(cache_dir, EMBEDDING_MODEL, encoder.revision,
+                               encoder.max_seq_length)
     law_default = next((d for d in (PROJECT_ROOT / "data" / "inbox" / "law" / "20261125",
                                     PROJECT_ROOT / "data" / "raw" / "law" / "20261125") if d.exists()), None)
     law_dir = Path(os.environ["SFA_LAW_DIR"]) if os.environ.get("SFA_LAW_DIR") else law_default
     return SearchIndex(workspace().root, Path(os.environ.get("SFA_KNOWLEDGE", PROJECT_ROOT / "knowledge")),
-                       law_dir, retrieval, encoder)
+                       law_dir, retrieval, encoder, cache=cache)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -142,6 +146,41 @@ def run_tests(selectors: list[str] | None = None) -> dict:
     selectors를 생략하면 전체 테스트, 일부만 돌리려면 ["tests/test_tax.py"] 또는 ["tests/test_tax.py::test_vat"].
     수정안을 만든 뒤 관련 테스트 → 전체 테스트 순서로 확인한다."""
     return sandbox.run_tests(workspace().root, selectors, backend=sandbox.default_backend())
+
+
+# ── 쓰기 툴 (Day 10). 작업 공간 안에서만, 되돌릴 수 있게 ──────────────────────
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+
+
+@mcp.tool(annotations=WRITE)
+@agent_visible_errors
+def apply_patch(edits: list[dict]) -> dict:
+    """수정안을 적용한다. edits = [{"file": "fin_service/fx.py", "find": "...", "replace": "..."}].
+    find는 read_code로 읽은 코드에서 그대로 복사한 문자열이어야 하고 파일 안에서 정확히 한 번 나와야 한다.
+    fin_service/ 아래 .py만 고칠 수 있다 (테스트 수정 불가). 하나라도 실패하면 아무것도 바뀌지 않는다."""
+    return ws_tools.apply_patch(workspace(), edits)
+
+
+@mcp.tool(annotations=WRITE)
+@agent_visible_errors
+def write_test(path: str, content: str) -> dict:
+    """장애를 재현하는 테스트를 쓴다. path는 tests/test_repro_<이름>.py 형식만 허용 (기존 테스트는 고칠 수 없다).
+    수정 전 코드에서 실패하고 수정 후 통과해야 '고쳤다'는 근거가 된다."""
+    return ws_tools.write_test(workspace(), path, content)
+
+
+@mcp.tool(annotations=WRITE)
+@agent_visible_errors
+def revert_changes() -> dict:
+    """fin_service/ 코드 변경을 배포 상태로 되돌린다 (재현 테스트는 남긴다). 다른 수정안을 시도하기 전에 쓴다."""
+    return ws_tools.revert_code(workspace())
+
+
+@mcp.tool(annotations=READ_ONLY)
+@agent_visible_errors
+def show_diff() -> dict:
+    """배포 상태 대비 변경 내용(diff). 승인 요청에 붙인다."""
+    return ws_tools.show_diff(workspace())
 
 
 if __name__ == "__main__":

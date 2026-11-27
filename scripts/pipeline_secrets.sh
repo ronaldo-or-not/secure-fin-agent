@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
-# 파이프라인 비밀번호·키 생성 (서버에서 1회). 이미 있으면 덮어쓰지 않는다. 값은 화면에 출력하지 않는다.
+# 파이프라인 비밀번호·키 생성 (서버에서). 이미 있는 값은 덮어쓰지 않고, 없는 키만 추가한다. 값은 화면에 출력하지 않는다.
+# (Day 9 검토: openssl이 실패해도 echo는 성공해서 빈 값·약한 값으로 파일이 만들어질 수 있었다 → 값마다 길이 확인)
 set -euo pipefail
 f="${1:-.env.pipeline}"
-if [ -e "$f" ]; then echo "이미 있음: $f (덮어쓰지 않음)"; exit 0; fi
 umask 077
-{
-  echo "MM_DB_PASSWORD=$(openssl rand -hex 24)"
-  echo "N8N_ENCRYPTION_KEY=$(openssl rand -hex 32)"
-  echo "REDIS_PASSWORD=$(openssl rand -hex 24)"
-  echo "MM_ADMIN_PASSWORD=$(openssl rand -hex 16)Aa1!"
-  echo "N8N_OWNER_PASSWORD=$(openssl rand -hex 16)Aa1"
-} > "$f"
-echo "생성: $f (권한 $(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"))"
+touch "$f"
+chmod 600 "$f"
+gen() {  # gen 이름 바이트수 [접미사]
+  local name="$1" bytes="$2" suffix="${3:-}" value
+  if grep -q "^${name}=" "$f"; then return 0; fi
+  value="$(openssl rand -hex "$bytes")"
+  if [ "${#value}" -ne $((bytes * 2)) ]; then echo "생성 실패: $name" >&2; exit 1; fi
+  printf '%s=%s%s\n' "$name" "$value" "$suffix" >> "$f"
+  echo "추가: $name"
+}
+gen MM_DB_PASSWORD 24
+gen N8N_ENCRYPTION_KEY 32
+gen REDIS_PASSWORD 24
+gen MM_ADMIN_PASSWORD 16 'Aa1!'
+gen N8N_OWNER_PASSWORD 16 'Aa1'
+gen API_TOKEN 32
+echo "완료: $f (권한 $(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"))"

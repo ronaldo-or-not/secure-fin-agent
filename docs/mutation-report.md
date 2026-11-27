@@ -64,3 +64,131 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 3. **기본값은 조용한 오류를 만든다.** 금융 데이터에서 "없으면 1"은 100배 오류가 될 수 있다. 없으면 멈추는 게 안전하다.
 4. 테스트가 모두 통과해도 처음에는 변형의 약 32%를 못 잡았다. **테스트 개수는 품질 지표가 아니다.**
 5. **방어 코드도 검증 대상이다.** 검토에서 찾은 결함을 막는 코드를 넣고 회귀 테스트를 썼는데도, 그 방어 조건 하나하나는 뮤테이션 테스트에서 살아남았다.
+
+---
+
+# 방어 코드 뮤테이션 테스트 (Day 10 늦은 검토)
+
+"지금까지 만든 것이 버그를 그냥 통과시키지 않았다는 보장이 있나"라는 질문에서 시작했다. 테스트가 통과한다는 사실만으로는
+그 테스트가 방어 조건을 실제로 확인하는지 알 수 없다. 그래서 2주차에 쓴 방어 코드 6개 파일(작업 공간 툴, Agent 그래프,
+오케스트레이터 상태·저장소·워커, 채점기)을 일부러 바꿔 보고, 테스트가 그 변경을 잡는지 쟀다.
+
+표는 `make mutation-guards`가 eval/mutation/guards.json에서 만든다. 손으로 고치지 않는다.
+
+<!-- guards:begin -->
+| 파일 | 변형 수 | 잡힘 | 생존 (그중 문구만 바뀜) | 테스트 없음 | 기타 | 점수 |
+|---|---|---|---|---|---|---|
+| `agent/graph.py` | 1154 | 781 | 372 (152) | 0 | 1 | 67.7% |
+| `eval/incidents.py` | 740 | 463 | 156 (56) | 121 | 0 | 62.6% |
+| `mcp_server/workspace.py` | 521 | 411 | 110 (43) | 0 | 0 | 78.9% |
+| `orchestrator/states.py` | 2 | 1 | 1 (0) | 0 | 0 | 50.0% |
+| `orchestrator/store.py` | 444 | 359 | 85 (36) | 0 | 0 | 80.9% |
+| `orchestrator/worker.py` | 144 | 107 | 37 (8) | 0 | 0 | 74.3% |
+| **합계** | 3005 | 2122 | 761 (295) | 121 | 1 | 70.6% |
+
+살아남은 변형의 기계적 분류 (규칙: `mutation_guards.category`)
+
+| 분류 | 개수 |
+|---|---|
+| 메시지 문구 | 13 |
+| 여러 줄 문자열의 이어진 줄 | 71 |
+| 인코딩·JSON 표기 | 64 |
+| 로그·예외 인자 | 40 |
+| 기본값 인자 | 93 |
+| 실행 기록 | 46 |
+| 사람이 분류 | 434 |
+
+전체 실행 뒤 테스트를 추가하고 생존 변형 58개를 골라 다시 돌림: 잡힘 55, 여전히 생존 3 (목록: guards.json `followup`). 위 표는 추가 전 값이다.
+<!-- guards:end -->
+
+### 읽는 법
+
+- 위 표는 **전체 실행 한 번**(끝까지 검사)의 결과다. 측정한 코드는 커밋 437935c 위의 커밋 전 상태였다 (`git_dirty: true`).
+  그래서 결과 파일에 변형한 소스 6개의 SHA-256을 남겼고, 소스가 바뀌면 `tests/test_doc_numbers.py`가 실패한다.
+  한계: 해시는 mutmut을 돌린 시점이 아니라 결과를 모은(collect) 시점에 계산하고, 변형하지 않은 의존 파일(`agent/tools.py`,
+  `sandbox.py`, `llm.py`)과 테스트는 넣지 않는다. 즉 "결과를 모은 뒤 소스 6개가 바뀌지 않았다"만 보장한다.
+- "테스트 없음"은 전부 `eval/incidents.py`의 명령줄 진입점 `main`이다 (사람이 손으로 부르는 CLI).
+- **'문구만 바뀜'은 메시지라는 뜻이 아니다.** 문자열 리터럴 안의 글자만 바뀐 변형이다. 처음 판정 함수는 f-string 전체를 문자열로 지워서
+  `{}` 안의 식이 바뀐 변형(예: 프롬프트에 넣는 원인 분석을 `None`으로)까지 문구로 셌다 (독립 검토 지적, 63개 재분류). 지금은 f-string의
+  식을 코드로 본다. 그래도 남은 '문구만 바뀜' 중에는 dict 키, LangGraph 상태 키,
+  LLM 메시지의 `role`/`content`, git 인자, 경로 이름도 있었다. 그래서 아래 기계적 분류에서는 로그·예외 호출 안의 문구와
+  여러 줄 문자열의 이어진 줄만 따로 떼고, 나머지는 '사람이 분류'로 남겼다.
+- 기계적 분류는 줄이 아니라 **바뀐 부분**을 본다 (그 부분을 지웠을 때 두 줄이 같아지는가). 그래도 분류는 바뀐 코드의 종류일 뿐
+  "무해하다"는 판정이 아니다. '실행 기록'과 '기본값 인자' 안에서도 진짜 공백이 나왔다 (아래).
+- '사람이 분류'는 diff를 하나씩 읽고 종류별로 아래 세 목록(막은 공백, 남긴 공백, 동등)에 정리했다. 변형마다 판정을 기록하지는 않아서,
+  "모두 분류했다"는 이 문서로 검증할 수 없다.
+- 아래 공백을 막는 테스트는 전체 실행 **뒤에** 썼다. 표의 숫자는 그 테스트가 없을 때의 값이다.
+  공백마다 대표 변형을 골라 다시 돌렸고(`mutmut run <변형 이름>`), 결과는 표 아래 문장과 guards.json `followup`에 기록했다
+  (`mutation_guards followup`이 mutants/ 안의 테스트 사본이 저장소와 같은지 확인한 뒤 기록한다). 같은 줄의 다른 변형까지 모두 다시
+  돌리지는 않았다. 전체를 다시 돌리지 않은 이유: 한 번에 약 6시간이 걸리고 PC 디스크가 거의 차 있다.
+  부분 재실행이 섞인 상태에서 `collect`를 하면 기준 표가 조용히 바뀌므로, 이제 `collect`는 그 상태를 거부한다 (독립 검토 지적).
+
+### 찾은 공백 (테스트를 추가해 막음)
+
+"이렇게 망가져도 기존 테스트가 통과했다"는 뜻이다. 실제로 그렇게 동작하는 버그가 있었다는 뜻은 아니다.
+
+| 자리 | 살아남은 변형 | 그대로 두면 생기는 일 | 막은 테스트 |
+|---|---|---|---|
+| 읽기 툴 `resolve` | 숨김 경로 검사 무력화 | 작업 공간의 숨김 파일(`.git/`, `.venv/`, `fin_service/.secret.py`)을 Agent가 읽음. 기존 테스트는 확장자·'파일 없음' 검사에서 먼저 막혀 숨김 검사를 한 번도 실행하지 않았다 | `test_hidden_files_are_refused_even_when_they_exist` |
+| 작업 공간 준비 `prepare` | 복사 제외 목록 제거 | 서비스 폴더에 mutmut의 `mutants/`(숨긴 테스트를 포함한 사본)가 있으면 Agent 작업 공간으로 복사됨 | `test_prepare_does_not_copy_mutation_copies_or_caches` |
+| 채점기 `grade` | 작업 공간 복사 시 제외 목록 제거 | 작업 공간의 `__pycache__`가 채점 사본으로 넘어감 (diff에 보이는 소스와 다른 바이트코드가 채점될 여지) | `test_grade_does_not_copy_workspace_caches` |
+| 채점기 `grade` | 매개변수 붙은 숨긴 테스트(`test_x[a]`)를 `hidden_failed`에서 빠뜨림 | 숨긴 테스트 실패가 일부만 보고됨 (시나리오 03: 18개 중 2개) | `test_prepare_hides_answers_and_grade_detects_fix` (목록 전체 대조) |
+| 채점기 상태 파일 | 권한 0o600 제거, 상위 폴더 생성 제거 | 주입한 시나리오(정답 위치)를 공용 서버의 다른 사용자가 읽음 | `test_inject_state_file_is_owner_only` |
+| 채점 기준 `expected_test_count` | 캐시 키를 None으로 | 서비스 사본이 여럿이면 첫 사본의 테스트 수를 모두에 씀 | `test_expected_test_count_is_cached_per_root` |
+| 시나리오 검증 `verify` | `ids or 전체` → `ids and 전체` | 요청과 무관하게 전체 시나리오를 돎 | `test_verify_only_requested_scenarios` |
+| 테스트 실행 `_run_tests_detail` | "종료 코드 1인데 실패 목록 없음" 방어 조건 | pytest 출력 형식이 바뀌면 실패를 통과로 오판 | `test_failure_exit_without_failure_list_is_an_error` |
+| 되돌리기 `revert_code` | 재현 테스트 제외 패턴을 대문자로 | Linux에서 되돌릴 때 재현 테스트까지 지움. Mac의 git은 대소문자를 무시해서(`core.ignorecase`) 가려졌다 | `test_revert_restores_everything_except_repro_tests` (대소문자 구분 설정) |
+| 가짜 LLM | 메시지의 `role`/`content` 키, 분석 프롬프트 전체를 None으로 | 실제 LLM API 호출이 깨지거나 증상 없이 분석. 가짜 LLM이 메시지를 보지 않아 테스트도 보지 않았다 | `ScriptedLLM`의 메시지 형식 검사, `test_result_fields_shown_to_approver` |
+| Agent 프롬프트 | 원인 분석 결과·직전 수정안·실패 목록을 프롬프트에서 뺌, 재현 못 한 테스트를 "지금 실패함"으로 넣음 | LLM이 근거 없이, 또는 틀린 재현 테스트를 기준으로 수정안을 만듦 | `test_retry_prompts_keep_symptom_and_code`, `test_wrong_fix_then_retry_with_failure_log`, `test_repro_that_passes_on_buggy_code_is_rejected` |
+| Agent 재현 피드백 | 쓰기 오류 내용·'실행되지 못함' 피드백을 None으로 | 다음 재현 시도가 같은 실수를 반복 | `test_repro_write_error_is_rejected_and_fed_back`, `test_repro_without_any_test_function_is_fed_back` |
+| Agent 상태 | 재현 테스트 수 초깃값 0→1, 적용 실패 때 직전 수정안 미기록, 원인 위치 `file` 키 오독 | 기대 통과 수가 틀어짐, 같은 실패 수정안 반복, 원인 파일을 안 읽음 | `test_fix_without_valid_repro_expects_only_base_tests`, `test_same_failed_patch_twice_stops_early`, `test_read_node_reads_root_cause_file_when_no_files_listed` |
+| Agent 결과 | 원인·설명·수정 내용·테스트 결과를 None으로, 도구 오류 결과의 `repro_valid`를 True로 | 승인자가 보는 내용이 비거나 틀림 | `test_result_fields_shown_to_approver`, `test_root_cause_falls_back_to_analysis_when_no_proposal`, `test_tool_error_returns_failed_and_reverts` |
+| Agent 노드 수 상한 | `recursion_limit` 설정 제거 | LangGraph 기본값(10007)이 쓰여 라우팅 버그로 생긴 루프가 사실상 멈추지 않음 (독립 검토가 찾음. 처음에는 동등으로 잘못 분류했다) | `test_graph_runs_with_a_small_node_limit` |
+| Agent 실행 기록 | 토큰 수, 재현 `valid`, 적용 `ok`, 검색 결과 기록을 바꿈 | Day 11 비용 측정과 감사 기록이 틀림 | `test_run_record_totals_and_step_flags`, `test_unparseable_answers_end_in_failed_not_exception` |
+| 워커 `_messages` | `xreadgroup`의 `block` 제거, 기본 대기 시간 변경 | 빈 큐에서 대기 없이 돌아와 상시 루프가 공용 서버 Redis를 계속 두드림 | `test_worker_waits_on_empty_queue_instead_of_spinning` |
+| 툴 상한·인코딩 | `apply_patch` 10곳, `write_test` 20,000바이트의 `>`를 `>=`로, `errors="replace"` 변경 | 문서의 상한과 실제 상한이 1 다름, UTF-8이 아닌 파일에서 읽기 툴이 죽음 | `test_limits_are_inclusive`, `test_non_utf8_file_is_read_with_replacement` |
+
+같은 날 앞선 부분 실행에서 찾아 막은 공백(시도 횟수 상한 `>`/`>=`, 중복 제거 TTL, 스트림 길이 상한, 한 번에 하나씩 읽기·회수,
+경합 경로의 ack, 이력의 주체·메모, 읽기 툴의 범위·상한, 수정안 힌트의 줄 번호, 채점기의 통과 수 대조 등)은 위 표의 전체 실행
+**전에** 테스트를 넣었으므로 표의 '잡힘'에 이미 들어 있다.
+
+### 남긴 공백 (동등하지 않지만 이번에 막지 않음)
+
+- **Mac 파일 시스템이 가린 것**: 경로·실행 파일 이름을 대문자로 바꾼 변형(`fin_service` → `FIN_SERVICE`, `INCIDENT.md` → `INCIDENT.MD`, `git` → `GIT`)은
+  Mac의 대소문자 무시 파일 시스템에서 같은 파일을 가리켜 살아남았다. Linux 서버에서는 잡힐 것으로 보지만 **서버에서 돌려 확인하지는 않았다.**
+- **인코딩**: `encoding="utf-8"` 제거는 측정한 PC(Mac, UTF-8 로케일)에서 구분이 안 된다 (서버 로케일은 확인하지 않았다).
+  로케일이 UTF-8이 아닌 환경에서는 진짜 버그가 될 수 있다 (Day 4 교훈 2와 같은 종류).
+- **`ensure_ascii=True`**: 로케일과 무관하게 한글을 `\uXXXX`로 바꿔 프롬프트 내용이 달라진다 (처음에 로케일 문제로 잘못 설명했다).
+  원인 분석 결과를 넣는 줄은 한글 설명을 검사하는 테스트로 잡힌다. 직전 수정안을 넣는 줄은 테스트의 수정안에 한글이 없어 아직 생존한다.
+- **API·툴 출력의 키 이름**: 장애 조회 결과의 `id`·`created_at`, 툴 결과의 `written`·`bytes`·`truncated`·`files`, 심각도 상승 이력의
+  `at`·`from`·`to`·`actor` 키를 바꿔도 통과한다. 소비하는 쪽(승인 화면, n8n 흐름)이 아직 없어 고정할 계약이 없다 → Day 12 접수 흐름에서 정한다.
+- **빈 재현 코드 피드백**: 재현 코드가 비었을 때 `repro_feedback` 키 이름을 바꾸면 "테스트 코드가 비어 있음"이 다음 시도에 전달되지 않는다.
+- **보조 동작**: 반쯤 만든 작업 공간 정리(`prepare` 실패 시 `rmtree`), 숨긴 테스트를 지울 때 위쪽 주석 범위, `find_references`의
+  `import a.b` 별칭 처리, pytest `-rfE` 인자, 수정안 힌트의 유사도 경계(0.6 미만/이하), 출력 잘림 경계(20,000자) 등.
+- **subprocess `check=True` 제거**: 정상 환경에서는 git이 실패하지 않아 구분되지 않는다. 실패를 일부러 만드는 테스트가 없다.
+
+### 동등하다고 판단한 것
+
+- **메시지 문구**: 로그·예외 메시지 글자. 일부러 검사하지 않는다 (fin-service와 같은 이유).
+- **라이브러리 기본값과 같은 값**: `hincrby(..., 1)`의 1, `xautoclaim`의 `start_id="0-0"`, `run_tests(["tests"])`의 기본 선택자,
+  `search_code`/`search_knowledge` 개수 인자, LangGraph `add_conditional_edges`의 경로 목록(그림 그리기용).
+- **값이 이미 같은 상태 키**: 재현 실패 경로에서 `repro_valid: False` 키 이름을 바꾸는 변형 등. 그 경로에 오기 전 값이 이미 거짓이다.
+- **중복된 정보**: 실패 로그의 요약 줄은 바로 뒤에 붙는 pytest 출력 꼬리에도 들어 있어서, 빼도 프롬프트 내용이 같다.
+- **여유 상수**: 그래프 `recursion_limit` 공식의 숫자 ±1. 최대 경로의 노드 수보다 넉넉하다 (설정 자체를 지우는 변형은 위 '막은 공백').
+- **채점 사본의 원본 복사 제외 목록**(`grade`의 첫 `copytree`): 사본의 `fin_service/`는 바로 지우고 작업 공간 것으로 바꾸며,
+  pytest는 `tests/`만 수집한다. 작업 공간 쪽 복사의 제외 목록은 위 '막은 공백'.
+- **테스트 실행 환경 변수**(`env=None`, `PYTHONPATH` 키 변형): 서비스 폴더를 작업 디렉터리로 pytest를 돌려서 지금 구성에서는
+  `fin_service`를 그대로 import한다. 폴더 구조가 바뀌면 동등하지 않을 수 있다.
+- **`incidents.main` 121개**: 명령줄 진입점. 테스트하지 않는다.
+
+### 교훈
+
+1. **"테스트가 있다"와 "테스트가 그 조건을 확인한다"는 다르다.** 숨김 경로 테스트는 있었지만 다른 검사에서 먼저 막혀
+   숨김 검사 자체는 한 번도 실행되지 않았다. 채점기 테스트는 숨긴 테스트 실패가 "있는지"만 봤다.
+2. **가짜 부품이 확인하지 않는 것은 테스트도 확인하지 않는다.** 가짜 LLM은 메시지 형식도 프롬프트도 보지 않아서,
+   프롬프트를 통째로 None으로 보내도 모든 테스트가 통과했다. 가짜에 실제 API의 형식 검사를 넣었다.
+3. **개발 PC가 버그를 가린다 (다시).** 대소문자를 무시하는 Mac 파일 시스템과 git 설정이 경로 버그를 가렸다. Day 4의 시간대 문제와 같은 종류다.
+4. **분류 도구도 검증 대상이다.** 처음에는 '문자열만 바뀜'을 모두 문구로 봤고(키·경로·API 형식이 섞여 있었음), 판정 함수가
+   f-string의 식 변경까지 문구로 셌으며, `recursion_limit` 제거를 동등으로 판단했다. 세 가지 모두 독립 검토에서 나왔다.
+5. **도구가 만든 가짜 생존을 먼저 의심한다.** `expected_test_count`의 생존은 테스트 공백이 아니라 mutmut이 fork하기 전에 채운
+   모듈 캐시 때문이었다 (Day 4 fork 문제와 같은 종류). 캐시를 비우는 테스트로 바꾼 뒤에야 함수 본문이 실제로 실행됐다.

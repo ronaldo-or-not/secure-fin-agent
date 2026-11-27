@@ -9,6 +9,9 @@
 """
 from __future__ import annotations
 
+import hashlib
+import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -75,14 +78,56 @@ def sentence_transformer_encoder(model_name: str, device: str | None = None,
     return SentenceTransformerEncoder(model_name, device, max_seq_length)
 
 
+class EmbeddingCache:
+    """문장 임베딩 디스크 캐시. 키 = (모델, 실제로 읽은 커밋, 입력 문자열)의 SHA-256.
+
+    법령·지식베이스는 바뀌지 않으므로 서버를 다시 띄워도 다시 임베딩하지 않는다 (Day 6: 첫 검색 70~200초).
+    모델 커밋이 키에 들어가므로, 모델이 바뀌면 옛 벡터를 쓰지 않는다.
+    """
+
+    def __init__(self, root: Path, model_name: str, revision: str, max_seq_length: int = 512):
+        # 최대 길이가 바뀌면 긴 청크의 벡터가 달라진다 → 키(폴더)에 넣는다 (검토 지적)
+        self.root = Path(root) / model_name.replace("/", "__") / revision / f"seq{max_seq_length}"
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, text: str) -> Path:
+        h = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return self.root / h[:2] / f"{h}.npy"
+
+    def encode(self, texts: list[str], encoder: Encoder) -> np.ndarray:
+        vectors: list[np.ndarray | None] = []
+        missing = []
+        for i, t in enumerate(texts):
+            p = self._path(t)
+            if p.exists():
+                vectors.append(np.load(p))
+            else:
+                vectors.append(None)
+                missing.append(i)
+        if missing:
+            new = np.asarray(encoder([texts[i] for i in missing]), dtype=np.float32)
+            for i, v in zip(missing, new, strict=True):
+                p = self._path(texts[i])
+                p.parent.mkdir(exist_ok=True)
+                tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+                with open(tmp, "wb") as f:
+                    np.save(f, v)
+                os.replace(tmp, p)  # 쓰는 도중 끊겨도 깨진 .npy가 남지 않게
+                vectors[i] = v
+        self.hits, self.misses = len(texts) - len(missing), len(missing)
+        return np.stack(vectors)
+
+
 class VectorIndex:
-    def __init__(self, chunks: list[Chunk], encoder: Encoder, model_name: str):
+    def __init__(self, chunks: list[Chunk], encoder: Encoder, model_name: str, cache: EmbeddingCache | None = None):
         if model_name not in PREFIXES:
             raise ValueError(f"입력 형식(접두어)이 정의되지 않은 모델: {model_name}")
         self.query_prefix, passage_prefix = PREFIXES[model_name]
         self.ids = [c.chunk_id for c in chunks]
         self.encoder = encoder
-        self.matrix = self._normalize(encoder([passage_prefix + c.text for c in chunks]))
+        passages = [passage_prefix + c.text for c in chunks]
+        raw = cache.encode(passages, encoder) if cache is not None else encoder(passages)
+        self.matrix = self._normalize(raw)
 
     @staticmethod
     def _normalize(m: np.ndarray) -> np.ndarray:

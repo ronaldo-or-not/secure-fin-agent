@@ -14,10 +14,21 @@
 # - 비밀번호·키는 .env.pipeline (git 제외, 권한 600, make pipeline-secrets로 생성)
 #
 #   docker compose -f docker/compose.pipeline.yaml --env-file .env.pipeline up -d
+#
+# Day 9 검토 반영
+# - 같은 서버의 다른 사용자도 127.0.0.1 포트에 접근할 수 있다 → 접수 API는 호스트 포트를 열지 않고(n8n이 내부 네트워크로 부름) 토큰 인증
+# - Redis 비밀번호를 명령줄 인자로 넘기면 호스트 `ps`에 모든 사용자에게 보인다 → 설정 파일(configs)로 넘긴다
+# - 공용 서버 자원 보호: 메모리·프로세스 수 상한, 권한 상승 금지, Redis 메모리 상한(가득 차면 쓰기 거부, 지우지 않음)
 name: sfa-pipeline
+
+x-limits: &limits
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
 
 services:
   postgres:
+    <<: *limits
+    mem_limit: 512m
     image: postgres:17.12-alpine
     restart: unless-stopped
     environment:
@@ -33,6 +44,8 @@ services:
       retries: 20
 
   mattermost:
+    <<: *limits
+    mem_limit: 2g
     image: mattermost/mattermost-team-edition:11.11.4
     restart: unless-stopped
     depends_on:
@@ -61,6 +74,8 @@ services:
     networks: [internal]
 
   n8n:
+    <<: *limits
+    mem_limit: 1g
     image: n8nio/n8n:2.46.7
     restart: unless-stopped
     environment:
@@ -82,14 +97,21 @@ services:
     networks: [internal]
 
   redis:
+    <<: *limits
+    mem_limit: 512m
     image: redis:8.2.11-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?.env.pipeline 필요}"]
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    configs:
+      - source: redis_conf
+        target: /usr/local/etc/redis/redis.conf
     volumes:
       - redis_data:/data
     networks: [internal]
 
   api:
+    <<: *limits
+    mem_limit: 512m
     build:
       context: ..
       dockerfile: docker/orchestrator.Dockerfile
@@ -98,9 +120,12 @@ services:
     depends_on: [redis]
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      API_TOKEN: ${API_TOKEN:?.env.pipeline 필요 (make pipeline-secrets)}
     networks: [internal]
 
   proxy:
+    <<: *limits
+    mem_limit: 128m
     image: nginx:1.28.1-alpine
     restart: unless-stopped
     depends_on: [n8n, mattermost, redis, api]
@@ -110,8 +135,7 @@ services:
     ports:
       - "127.0.0.1:11510:11510"   # n8n
       - "127.0.0.1:11520:11520"   # Mattermost
-      - "127.0.0.1:11530:11530"   # Redis (서버에서 직접 도는 Agent 워커가 씀)
-      - "127.0.0.1:11540:11540"   # 접수 API
+      - "127.0.0.1:11530:11530"   # Redis (서버에서 직접 도는 Agent 워커가 씀, 비밀번호 필요)
     networks: [internal, edge]
 
 configs:
@@ -122,8 +146,13 @@ configs:
         server { listen 11510; proxy_pass n8n:5678; }
         server { listen 11520; proxy_pass mattermost:8065; }
         server { listen 11530; proxy_pass redis:6379; }
-        server { listen 11540; proxy_pass api:8000; }
       }
+  redis_conf:
+    content: |
+      appendonly yes
+      requirepass ${REDIS_PASSWORD:?.env.pipeline 필요}
+      maxmemory 256mb
+      maxmemory-policy noeviction
 
 networks:
   internal:

@@ -37,8 +37,12 @@ def save_env(key: str, value: str) -> None:
     if env.get(key) == value:
         return
     lines = [ln for ln in ENV_FILE.read_text().splitlines() if not ln.startswith(f"{key}=")]
-    ENV_FILE.write_text("\n".join([*lines, f"{key}={value}"]) + "\n")
-    os.chmod(ENV_FILE, 0o600)
+    # 임시 파일에 쓰고 바꿔 넣는다: 쓰는 도중 끊기면 N8N_ENCRYPTION_KEY까지 날아가 자격 증명을 복구할 수 없다 (검토 지적)
+    tmp = ENV_FILE.with_name(ENV_FILE.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join([*lines, f"{key}={value}"]) + "\n")
+    os.replace(tmp, ENV_FILE)
 
 
 def call(method: str, url: str, body: dict | None = None, token: str | None = None,
@@ -113,7 +117,13 @@ def n8n_exec(*args: str) -> str:
 def n8n(env: dict, channel_id: str, bot_token: str) -> None:
     status, _, _ = call("POST", f"{N8N}/rest/owner/setup", {"email": N8N_OWNER_EMAIL, "firstName": "SFA",
                                                                "lastName": "Owner", "password": env["N8N_OWNER_PASSWORD"]})
-    print(f"n8n 소유자: {'생성' if status == 200 else '이미 있음/건너뜀'} ({status})")
+    print(f"n8n 소유자: {'생성' if status == 200 else '이미 있음'} ({status})")
+    if status != 200:
+        # 다른 사용자가 첫 계정을 먼저 만들었을 수 있다 (공용 서버, 검토 지적) → 우리 비밀번호로 로그인되는지 확인
+        status, _, _ = call("POST", f"{N8N}/rest/login", {"emailOrLdapLoginId": N8N_OWNER_EMAIL,
+                                                           "password": env["N8N_OWNER_PASSWORD"]})
+        if status != 200:
+            sys.exit(f"n8n 소유자 로그인 실패 ({status}): 다른 사람이 먼저 설정했을 수 있음. 중단")
 
     cred = [{"id": "mmBotToken", "name": "Mattermost 봇 토큰", "type": "httpHeaderAuth",
              "data": {"name": "Authorization", "value": f"Bearer {bot_token}"}}]

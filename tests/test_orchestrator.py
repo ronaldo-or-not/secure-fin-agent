@@ -1,10 +1,11 @@
 """Day 9: 장애 접수 API·큐·상태 전이 테스트 (fakeredis). 완료 기준:
 같은 장애를 두 번 접수해도 한 번 처리되고, 워커를 죽였다 살려도 장애가 사라지지 않는다.
 """
-import threading
+import os
 
 import fakeredis
 import pytest
+import redis
 from fastapi.testclient import TestClient
 
 from secure_fin_agent.orchestrator.app import create_app
@@ -16,14 +17,32 @@ ALERT = {"service": "fin-service", "error_type": "RuntimeError", "endpoint": "PO
          "message": "환율 DB 타임아웃 (12초)", "severity": "critical", "trace_id": "abc123"}
 
 
-@pytest.fixture
-def r():
-    return fakeredis.FakeRedis(decode_responses=True)
+TOKEN = "t" * 40
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.fixture(params=["fake", "real"])
+def r(request):
+    """fakeredis와, 있으면 실제 Redis(SFA_TEST_REDIS_URL, 전용 DB 번호)에서 같은 테스트를 돌린다.
+
+    fakeredis는 단일 프로세스라 WATCH·XAUTOCLAIM 동작이 실제와 다를 수 있다 (Day 9 검토 지적). 서버에서 실제 Redis로도 돌린다.
+    """
+    if request.param == "fake":
+        yield fakeredis.FakeRedis(decode_responses=True)
+        return
+    url = os.environ.get("SFA_TEST_REDIS_URL")
+    if not url:
+        pytest.skip("실제 Redis 없음 (SFA_TEST_REDIS_URL)")
+    client = redis.Redis.from_url(url, decode_responses=True)
+    assert client.connection_pool.connection_kwargs.get("db", 0) != 0, "테스트는 db 0(운영)을 쓰지 않는다"
+    client.flushdb()
+    yield client
+    client.flushdb()
 
 
 @pytest.fixture
 def client(r):
-    return TestClient(create_app(r))
+    return TestClient(create_app(r, token=TOKEN), headers=AUTH)
 
 
 # ── 중복 제거 ─────────────────────────────────────────────────
@@ -45,23 +64,6 @@ def test_different_endpoint_is_a_different_incident(client):
 
 def test_fingerprint_ignores_trace_and_numbers():
     assert fingerprint(ALERT) == fingerprint({**ALERT, "trace_id": "other", "message": "환율 DB 타임아웃 (3초)"})
-
-
-def test_concurrent_duplicates_create_one_incident(r):
-    store = IncidentStore(r)
-    store.ensure_group()
-    ids, barrier = [], threading.Barrier(20)
-
-    def submit():
-        barrier.wait()
-        ids.append(store.create(dict(ALERT))[0])
-
-    threads = [threading.Thread(target=submit) for _ in range(20)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert len(set(ids)) == 1 and r.xlen("incidents") == 1
 
 
 def test_input_validation(client):
@@ -133,8 +135,9 @@ def _to_awaiting_verification(store):
 
 def test_full_happy_path(client, r):
     incident_id = _to_awaiting_verification(IncidentStore(r))
-    for path, state in (("verify", "awaiting_approval"), ("approve", "approved"), ("deploy", "deployed")):
-        res = client.post(f"/incidents/{incident_id}/{path}", json={"actor": "kim"})
+    for path, state, actor in (("verify", "awaiting_approval", "kim"), ("approve", "approved", "lee"),
+                               ("deploy", "deployed", "deployer")):
+        res = client.post(f"/incidents/{incident_id}/{path}", json={"actor": actor})
         assert res.status_code == 200 and res.json()["state"] == state
 
 
@@ -158,8 +161,8 @@ def test_rejected_is_final(client, r):
 
 
 def test_unknown_incident_404(client):
-    assert client.get("/incidents/nope").status_code == 404
-    assert client.post("/incidents/nope/verify", json={"actor": "kim"}).status_code == 404
+    assert client.get("/incidents/0123456789ab").status_code == 404
+    assert client.post("/incidents/0123456789ab/verify", json={"actor": "kim"}).status_code == 404
 
 
 def test_transition_table_has_no_shortcut_to_deploy():
@@ -170,23 +173,283 @@ def test_transition_table_has_no_shortcut_to_deploy():
         check(State.RECEIVED, State.DEPLOYED)
 
 
-def test_concurrent_transitions_only_one_wins(r):
+# ── 경합: 스레드 타이밍이 아니라 커밋 직전 훅으로 결정적으로 재현 ──────────
+# (처음 테스트는 스레드 20개로 동시 접수했지만, 실제로 겹치지 않아 WATCH를 빼도 통과했다 — Day 9 검토에서 재현)
+
+def test_racing_duplicate_during_create_is_merged(r):
+    store = IncidentStore(r)
+    store.ensure_group()
+    other = IncidentStore(r)
+    seen = []
+
+    def race(where):
+        if where == "create" and not seen:  # 첫 접수가 커밋하기 직전에 같은 알림이 먼저 접수를 끝냄
+            seen.append(other.create(dict(ALERT))[0])
+
+    store._before_commit = race
+    first = store.create(dict(ALERT))
+    assert first == (seen[0], False)          # 재시도에서 먼저 끝난 장애를 보고 중복으로 합친다
+    assert r.xlen("incidents") == 1
+
+
+def test_racing_decisions_only_one_wins(r):
     store = IncidentStore(r)
     incident_id = _to_awaiting_verification(store)
     store.transition(incident_id, State.AWAITING_APPROVAL, "kim")
-    results, barrier = [], threading.Barrier(2)
+    other = IncidentStore(r)
 
-    def act(target):
-        barrier.wait()
-        try:
-            store.transition(incident_id, target, "x")
-            results.append(target)
-        except InvalidTransition:
-            pass
+    def race(where):
+        store._before_commit = None
+        other.transition(incident_id, State.REJECTED, "lee")  # 승인 커밋 직전에 반려가 먼저 들어옴
 
-    threads = [threading.Thread(target=act, args=(t,)) for t in (State.APPROVED, State.REJECTED)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert len(results) == 1  # 승인과 반려가 동시에 와도 하나만
+    store._before_commit = race
+    with pytest.raises(InvalidTransition):
+        store.transition(incident_id, State.APPROVED, "park")
+    assert store.get(incident_id)["state"] == "rejected"
+
+
+# ── 처리를 막는 메시지 (Day 9 검토에서 재현: 회수하는 워커마다 죽음) ────────
+
+def test_crash_after_transition_before_ack_does_not_poison(r):
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    w1 = Worker(store, "w1", lambda inc: {"cause": "x"}, claim_idle_ms=0)
+    real_ack = r.xack
+    r.xack = lambda *a: (_ for _ in ()).throw(SystemExit("확인 직전 중단"))
+    with pytest.raises(SystemExit):
+        w1.run_once(block_ms=10)
+    r.xack = real_ack
+    assert store.get(incident_id)["state"] == "awaiting_verification"
+    assert r.xpending("incidents", "workers")["pending"] == 1
+    w2 = Worker(store, "w2", lambda inc: pytest.fail("이미 처리된 장애를 다시 처리하면 안 됨"), claim_idle_ms=0)
+    assert w2.run_once(block_ms=10) == incident_id   # 죽지 않고
+    assert r.xpending("incidents", "workers")["pending"] == 0  # 확인만 한다
+    assert store.get(incident_id)["state"] == "awaiting_verification"
+
+
+def test_redelivered_message_after_human_decision_is_acked(r):
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    store.transition(incident_id, State.AWAITING_APPROVAL, "kim")
+    r.xadd("incidents", {"id": incident_id})  # 같은 장애 메시지가 다시 들어옴
+    assert Worker(store, "w9", lambda inc: pytest.fail("처리하면 안 됨")).run_once(block_ms=10) == incident_id
+    assert store.get(incident_id)["state"] == "awaiting_approval"
+
+
+def test_message_for_missing_incident_is_acked(r):
+    store = IncidentStore(r)
+    store.ensure_group()
+    r.xadd("incidents", {"id": "0123456789ab"})
+    Worker(store, "w1", lambda inc: {}).run_once(block_ms=10)
+    assert r.xpending("incidents", "workers")["pending"] == 0
+
+
+def test_crash_before_analyzing_then_attempt_cap_reaches_failed(r):
+    # 시도 횟수만 올리고 '분석 중'으로 바꾸기 전에 죽기를 반복 → 접수 상태에서 상한 초과 → 실패 (전에는 전이 오류로 죽음)
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    r.hset(f"incident:{incident_id}", "attempts", 3)
+    Worker(store, "w1", lambda inc: {}, max_attempts=3).run_once(block_ms=10)
+    assert store.get(incident_id)["state"] == "failed"
+
+
+def test_default_claim_idle_exceeds_agent_runtime(r):
+    assert Worker(IncidentStore(r), "w", lambda inc: {}).claim_idle_ms >= 10 * 60_000  # Agent 처리(수십 초~수 분)보다 길게
+
+
+# ── 중복 판단 ─────────────────────────────────────────────
+
+def test_finished_incident_recurrence_creates_new(client, r):
+    store = IncidentStore(r)
+    first = _to_awaiting_verification(store)
+    store.transition(first, State.REJECTED, "kim")
+    res = client.post("/incidents", json=ALERT)
+    assert res.status_code == 201 and res.json()["recurrence_of"] == first  # 끝난 장애의 재발은 묻히지 않는다
+
+
+def test_higher_severity_escalates_existing(client):
+    low = {**ALERT, "severity": "medium"}
+    incident_id = client.post("/incidents", json=low).json()["id"]
+    client.post("/incidents", json={**low, "severity": "critical"})
+    got = client.get(f"/incidents/{incident_id}").json()
+    assert got["payload"]["severity"] == "critical" and any("심각도 상승" in h["note"] for h in got["history"])
+
+
+def test_fingerprint_field_boundaries_do_not_collide():
+    a = {**ALERT, "service": "a|b", "error_type": "c"}
+    b = {**ALERT, "service": "a", "error_type": "b|c"}
+    assert fingerprint(a) != fingerprint(b)
+
+
+def test_fingerprint_normalizes_path_ids_but_keeps_status_in_error_type():
+    assert fingerprint({**ALERT, "endpoint": "GET /accounts/123/balance"}) == \
+        fingerprint({**ALERT, "endpoint": "GET /accounts/456/balance"})
+    assert fingerprint({**ALERT, "error_type": "HTTP500"}) != fingerprint({**ALERT, "error_type": "HTTP404"})
+
+
+# ── 인증·입력 ─────────────────────────────────────────────
+
+def test_api_requires_token(r):
+    c = TestClient(create_app(r, token=TOKEN))
+    assert c.post("/incidents", json=ALERT).status_code == 401
+    assert c.post("/incidents", json=ALERT, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert c.get("/health").status_code == 401
+    assert c.get("/docs").status_code in (401, 404) and c.get("/openapi.json").status_code in (401, 404)
+
+
+def test_api_refuses_to_start_without_token(r):
+    with pytest.raises(RuntimeError, match="API_TOKEN"):
+        create_app(r, token="")
+
+
+def test_incident_id_format_is_validated(client):
+    assert client.get("/incidents/abc:history").status_code == 422
+    assert client.post("/incidents/abc:history/verify", json={"actor": "kim"}).status_code == 422
+
+
+def test_details_size_limited(client):
+    assert client.post("/incidents", json={**ALERT, "details": {"x": "a" * 9000}}).status_code == 422
+
+
+def test_verifier_cannot_approve(client, r):
+    incident_id = _to_awaiting_verification(IncidentStore(r))
+    client.post(f"/incidents/{incident_id}/verify", json={"actor": "kim"})
+    assert client.post(f"/incidents/{incident_id}/approve", json={"actor": "kim"}).status_code == 403
+    assert client.post(f"/incidents/{incident_id}/approve", json={"actor": "lee"}).status_code == 200
+
+
+# ── 뮤테이션 테스트(Day 10 늦은 검토)에서 살아남은 변형을 잡는 테스트 ─────────
+# 각 테스트 위 주석: 어떤 변형이 살아남았는지. 테스트가 없으면 그 코드를 바꿔도 아무도 모른다.
+
+def test_fingerprint_distinguishes_service_and_message_text():
+    # 살아남음: 지문에서 service·message를 빼도 통과 → 다른 서비스의 장애가 하나로 합쳐질 수 있었다
+    assert fingerprint(ALERT) != fingerprint({**ALERT, "service": "fx-service"})
+    assert fingerprint(ALERT) != fingerprint({**ALERT, "message": "계좌 DB 타임아웃 (12초)"})
+    assert len(fingerprint(ALERT)) == 32
+
+
+def test_dedupe_key_expires(r):
+    # 살아남음: 중복 판단 키의 TTL을 없애도 통과 → 키가 영원히 남는다 (메모리 상한 noeviction이면 결국 쓰기 거부)
+    IncidentStore(r).create(dict(ALERT))
+    assert 0 < r.ttl(f"dedupe:{fingerprint(ALERT)}") <= 600
+
+
+def test_stream_length_is_capped(r, monkeypatch):
+    # 살아남음: 스트림 길이 상한(maxlen)을 없애도 통과 → 처리 끝난 메시지가 끝없이 쌓인다
+    import secure_fin_agent.orchestrator.store as store_mod
+    monkeypatch.setattr(store_mod, "STREAM_MAXLEN", 10)
+    store = IncidentStore(r)
+    for i in range(300):
+        store.create({**ALERT, "service": f"svc-{i}"})
+    assert r.xlen("incidents") < 300   # 근사 상한(approximate)이라 정확히 10은 아니다
+
+
+def test_history_records_actor_from_and_note(r):
+    # 살아남음: 이력의 주체·이전 상태·메모를 None으로 바꿔도 통과 → 감사 기록이 비어도 몰랐다
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    Worker(store, "w1", lambda inc: {"cause": "x"}).run_once(block_ms=10)
+    h = store.get(incident_id)["history"]
+    assert [(x["from"], x["to"], x["actor"]) for x in h] == [
+        (None, "received", "intake"), ("received", "analyzing", "w1"), ("analyzing", "awaiting_verification", "w1")]
+    assert h[0]["note"] == "" and h[1]["note"] == "시도 1" and h[2]["note"] == "분석 완료"
+
+
+def test_processing_failure_note_keeps_state_and_actor(r):
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    Worker(store, "w1", lambda inc: (_ for _ in ()).throw(RuntimeError("x"))).run_once(block_ms=10)
+    last = store.get(incident_id)["history"][-1]
+    assert (last["from"], last["to"], last["actor"]) == ("analyzing", "analyzing", "w1")
+    assert "처리 실패" in last["note"]
+
+
+def test_recurrence_is_noted_in_history(client, r):
+    store = IncidentStore(r)
+    first = _to_awaiting_verification(store)
+    store.transition(first, State.REJECTED, "kim")
+    new_id = client.post("/incidents", json=ALERT).json()["id"]
+    assert first in store.get(new_id)["history"][0]["note"]
+
+
+def test_same_severity_duplicate_does_not_escalate(client):
+    # 살아남음: 심각도 비교 > 를 >= 로 바꿔도 통과 → 같은 심각도 중복마다 '심각도 상승' 이력이 쌓인다
+    incident_id = client.post("/incidents", json=ALERT).json()["id"]
+    client.post("/incidents", json={**ALERT, "trace_id": "x2"})
+    got = client.get(f"/incidents/{incident_id}").json()
+    assert not any("심각도 상승" in h["note"] for h in got["history"])
+
+
+def test_last_allowed_attempt_still_processes(r):
+    # 살아남음: 시도 상한 비교 > 를 >= 로 바꿔도 통과 → 상한 3이면 실제로는 2번만 시도
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    r.hset(f"incident:{incident_id}", "attempts", 2)
+    Worker(store, "w1", lambda inc: {"cause": "x"}, max_attempts=3).run_once(block_ms=10)
+    assert store.get(incident_id)["state"] == "awaiting_verification"
+
+
+def test_default_attempt_cap_is_three(r):
+    # 살아남음: 기본 상한 3을 4로 바꿔도 통과
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    worker = Worker(store, "w1", lambda inc: (_ for _ in ()).throw(RuntimeError("x")), claim_idle_ms=0)
+    for _ in range(4):
+        worker.run_once(block_ms=10)
+    got = store.get(incident_id)
+    assert got["state"] == "failed" and got["history"][-1]["actor"] == "w1"
+    assert got["history"][-1]["note"] == "시도 3회 초과"
+
+
+def test_message_for_finished_incident_does_not_count_attempt(r):
+    # 살아남음: '워커 단계가 아니면 확인만' 조건의 or를 and로 바꿔도 통과 (뒤의 전이 검사가 대신 막음) → 시도 수가 올라간다
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    r.xadd("incidents", {"id": incident_id})
+    Worker(store, "w9", lambda inc: pytest.fail("처리하면 안 됨")).run_once(block_ms=10)
+    assert store.get(incident_id)["attempts"] == 1
+
+
+def test_worker_takes_one_new_message_at_a_time(r):
+    # 살아남음: 새 메시지를 한 번에 2개 읽어도 통과 → 두 번째는 처리되지 않은 채 이 워커에 잡혀 회수 대기(15분) 동안 멈춘다
+    store = IncidentStore(r)
+    store.create(dict(ALERT))
+    store.create({**ALERT, "service": "other"})
+    Worker(store, "w1", lambda inc: {"cause": "x"}).run_once(block_ms=10)
+    assert r.xpending("incidents", "workers")["pending"] == 0
+
+
+def test_worker_reclaims_one_abandoned_message_at_a_time(r):
+    # 살아남음: 회수를 한 번에 2개 해도 통과 → 처리하지 않은 두 번째 메시지의 대기 시간이 초기화돼 회수가 늦어진다
+    store = IncidentStore(r)
+    store.create(dict(ALERT))
+    store.create({**ALERT, "service": "other"})
+    store.ensure_group()
+    r.xreadgroup("workers", "dead", {"incidents": ">"}, count=2)   # 죽은 워커가 2개를 잡고 있음
+    Worker(store, "w2", lambda inc: {"cause": "x"}, claim_idle_ms=0).run_once(block_ms=10)
+    owners = [p["consumer"] for p in r.xpending_range("incidents", "workers", "-", "+", 10)]
+    assert owners == ["dead"]
+
+
+def test_state_changed_between_check_and_transition_is_acked(r, monkeypatch):
+    # 살아남음: 이 경로의 확인(ack)을 빼도 통과 → 워커가 상태를 본 직후 사람이 실패 처리하면 메시지가 영영 남는다
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    r.hset(f"incident:{incident_id}", "state", "failed")           # 그 사이 상태가 바뀜
+    monkeypatch.setattr(store, "state", lambda _id: State.RECEIVED)  # 워커는 바뀌기 전 상태를 봤다
+    Worker(store, "w1", lambda inc: pytest.fail("처리하면 안 됨")).run_once(block_ms=10)
+    assert r.xpending("incidents", "workers")["pending"] == 0
+
+
+def test_worker_waits_on_empty_queue_instead_of_spinning(r, monkeypatch):
+    # 살아남음(뮤테이션): xreadgroup의 block 값을 지워도 통과했다. 그러면 빈 큐에서 대기 없이 바로 돌아와
+    # 상시 루프가 공용 서버의 Redis를 쉬지 않고 두드린다
+    store = IncidentStore(r)
+    store.ensure_group()
+    seen = []
+    real = r.xreadgroup
+    monkeypatch.setattr(r, "xreadgroup", lambda *a, **kw: seen.append(kw.get("block")) or real(*a, **kw))
+    assert Worker(store, "w1", lambda inc: {}).run_once(block_ms=37) is None
+    assert seen == [37]
+    Worker(store, "w1", lambda inc: {}).run_once()
+    assert seen[-1] == 1000

@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-agent = ["langgraph>=0.2"]
+agent = ["langgraph>=1.2,<2"]
 
 [dependency-groups]
 dev = [
@@ -60,3 +60,20 @@ explicit = true
 target-version = "py311"
 line-length = 120
 src = ["src", "services/fin_service"]
+
+[tool.mutmut]
+# 방어 코드(하네스·가드레일) 뮤테이션 테스트 (make mutation-guards). fin-service는 services/fin_service에서 따로 돈다.
+# 살아남은 변형 = "이 검사가 망가져도 테스트가 모른다"는 곳 (Day 10 검토: 경로 검사가 뚫려 있는데 테스트는 통과)
+paths_to_mutate = [
+  "src/secure_fin_agent/mcp_server/workspace.py",
+  "src/secure_fin_agent/agent/graph.py",
+  "src/secure_fin_agent/orchestrator/states.py",
+  "src/secure_fin_agent/orchestrator/store.py",
+  "src/secure_fin_agent/orchestrator/worker.py",
+  "src/secure_fin_agent/eval/incidents.py",
+]
+tests_dir = ["tests/test_workspace_write.py", "tests/test_agent_graph.py", "tests/test_orchestrator.py",
+             "tests/test_mcp_tools.py", "tests/test_incidents.py", "tests/test_workspace_read.py"]
+also_copy = ["src/", "services/", "eval/", "knowledge/", "configs/", "tests/fixtures/"]
+# MCP 서버를 별도 프로세스(stdio)로 띄우는 종단 간 테스트는 mutmut의 출력 가로채기와 충돌한다 (I/O on closed file). 방어 코드 검사와 무관
+pytest_add_cli_args = ["-k", "not mcp_server_end_to_end"]

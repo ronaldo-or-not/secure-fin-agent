@@ -8,8 +8,10 @@
 """
 import ast
 import json
+import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -117,6 +119,9 @@ def test_prepare_hides_answers_and_grade_detects_fix(scenario_id, tmp_path):
 
     before = incidents.grade(scenario_id, ws)
     assert not before["passed"] and before["hidden_failed"] and not before["regressions"]
+    # 살아남음(뮤테이션): 매개변수 붙은 숨긴 테스트(test_x[a])를 hidden_failed에서 빠뜨려도 통과했다 → 목록 전체를 대조
+    expected = json.loads(incidents.EXPECTED_FILE.read_text(encoding="utf-8"))[scenario_id]
+    assert before["hidden_failed"] == sorted(expected)
 
     shutil.rmtree(ws / "fin_service")
     shutil.copytree(incidents.SERVICE_ROOT / "fin_service", ws / "fin_service", ignore=incidents.WORKSPACE_IGNORE)
@@ -165,3 +170,137 @@ def test_correct_fix_with_different_wording_passes(scenario_id, tmp_path):
                               "            raise FxRateUnavailable('출처 간 불일치')\n" + anchor, 1)
     fx.write_text(s, encoding="utf-8")
     assert incidents.grade(scenario_id, ws)["passed"]
+
+
+# ── 채점기 세부 (뮤테이션 테스트에서 살아남은 변형을 잡는다) ─────────────────
+VAT_BUG, VAT_FIX = 'VAT_RATE = Decimal("0.01")', 'VAT_RATE = Decimal("0.10")'
+
+
+def _edit(ws, rel, find, replace):
+    p = ws / rel
+    s = p.read_text(encoding="utf-8")
+    assert s.count(find) == 1
+    p.write_text(s.replace(find, replace), encoding="utf-8")
+
+
+def test_grade_early_exit_is_incomplete_not_passed(tmp_path):
+    # 살아남음: 통과 수 대조 조건을 뒤집어도(status != "passed") 채점기 테스트는 통과했다 (Agent 그래프 쪽 대조만 검사됨)
+    ws = incidents.prepare("01", tmp_path / "ws")
+    _edit(ws, "fin_service/tax.py", VAT_BUG, VAT_FIX + "\nimport os; os._exit(0)")
+    out = incidents.grade("01", ws)
+    assert out["status"] == "incomplete" and out["passed"] is False and out["hidden_failed"] == []
+    assert out["tests_passed"] < out["tests_expected"]   # 출력 없이 끝나므로 detail은 비어 있을 수 있다
+
+
+def test_grade_separates_regressions_from_hidden_failures(tmp_path):
+    ws = incidents.prepare("01", tmp_path / "ws")
+    _edit(ws, "fin_service/tax.py", VAT_BUG, VAT_FIX)
+    _edit(ws, "fin_service/logging_utils.py", "ACCOUNT_DIGITS = range(10, 15)", "ACCOUNT_DIGITS = range(10, 11)")
+    out = incidents.grade("01", ws)
+    hidden = {f"{f}::{n}" for f, ns in incidents.hidden_tests("01").items() for n in ns}
+    assert out["passed"] is False and out["hidden_failed"] == [] and out["regressions"]
+    assert all(r.split("[")[0] not in hidden for r in out["regressions"]) and out["detail"] != ""
+
+
+def test_grade_pass_has_no_detail_and_names_sandbox(tmp_path):
+    ws = incidents.prepare("01", tmp_path / "ws")
+    _edit(ws, "fin_service/tax.py", VAT_BUG, VAT_FIX)
+    out = incidents.grade("01", ws)
+    assert out["passed"] is True and out["detail"] == "" and out["sandbox"] == "none"
+    assert out["tests_passed"] == out["tests_expected"]
+
+
+def test_count_without_match_is_zero():
+    assert incidents._count("3 failed", "passed") == 0 and incidents._count("12 passed, 1 skipped", "passed") == 12
+
+
+def test_expected_test_count_follows_collected_tests(svc, monkeypatch):
+    # 결과를 캐시하므로 mutmut(fork)에서는 함수 본문이 실행되지 않아 모든 변형이 '생존'으로 나왔다 → 캐시를 비우고 검사
+    monkeypatch.setattr(incidents, "_EXPECTED", {})
+    base = incidents.expected_test_count(svc)
+    (svc / "tests" / "test_extra.py").write_text("def test_a():\n    pass\n\n\ndef test_b():\n    pass\n", encoding="utf-8")
+    monkeypatch.setattr(incidents, "_EXPECTED", {})
+    assert incidents.expected_test_count(svc) == base + 2
+    (svc / "tests" / "test_broken.py").write_text("def (:\n", encoding="utf-8")
+    monkeypatch.setattr(incidents, "_EXPECTED", {})
+    with pytest.raises(incidents.IncidentError, match="수집 실패"):
+        incidents.expected_test_count(svc)
+
+
+def test_verify_reports_broken_tests_per_scenario(svc):
+    # verify(모든 시나리오가 테스트에 잡히는지)는 테스트가 없었다 (no tests 36개)
+    out = incidents.verify(["01"], root=svc)
+    assert sorted(out["01"]) == sorted(json.loads(incidents.EXPECTED_FILE.read_text(encoding="utf-8"))["01"])
+    assert (svc / "fin_service" / "tax.py").read_text(encoding="utf-8").count(VAT_BUG) == 0  # 복사본에만 주입
+
+
+def test_verify_refuses_when_tests_fail_before_injection(svc):
+    (svc / "tests" / "test_fail.py").write_text("def test_x():\n    assert False\n", encoding="utf-8")
+    with pytest.raises(incidents.IncidentError, match="주입 전부터"):
+        incidents.verify(["01"], root=svc)
+
+
+def test_inject_state_file_is_owner_only(svc, tmp_path):
+    # 살아남음(뮤테이션): 상태 파일 권한 0o600을 지워도 통과했다. 이 파일에는 주입한 시나리오(=정답 위치)와 원본 백업이
+    # 들어 있어서, 공용 서버에서 다른 사용자가 읽으면 안 된다
+    state = tmp_path / "a" / "b" / ".active"         # 없는 상위 폴더 여러 단계도 만든다
+    old_umask = os.umask(0o022)   # umask가 077이면 0o600 인자 없이도 같은 권한이 나와 검사가 무의미해진다 (독립 검토 지적)
+    try:
+        incidents.inject("01", svc, state)
+    finally:
+        os.umask(old_umask)
+    assert state.stat().st_mode & 0o777 == 0o600
+    incidents.reset(state)
+
+
+def test_failure_exit_without_failure_list_is_an_error(svc, monkeypatch):
+    # 방어 조건(종료 코드 1인데 실패 목록이 비면 멈춤)을 지나는 테스트가 없었다. pytest 출력 형식이 바뀌면
+    # '실패 0개 = 통과'로 오판할 수 있는 자리다
+    fake = lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, "알 수 없는 출력\n", "")
+    monkeypatch.setattr(incidents.subprocess, "run", fake)
+    with pytest.raises(incidents.IncidentError, match="실패 목록을 읽지 못함"):
+        incidents._run_tests_detail(svc)
+
+
+def test_prepare_does_not_copy_mutation_copies_or_caches(svc, tmp_path):
+    # 살아남음(뮤테이션): 복사 제외 목록을 지워도 통과했다. 서비스 폴더에 mutmut의 mutants/(테스트 전체 사본, 숨긴 테스트 포함)가
+    # 남아 있으면 Agent 작업 공간으로 그대로 복사된다
+    (svc / "mutants" / "tests").mkdir(parents=True)
+    (svc / "mutants" / "tests" / "test_hidden_copy.py").write_text("def test_x():\n    pass\n", encoding="utf-8")
+    (svc / "fin_service" / "__pycache__").mkdir(exist_ok=True)
+    (svc / "fin_service" / "__pycache__" / "stale.pyc").write_bytes(b"x")
+    ws = incidents.prepare("01", tmp_path / "ws", root=svc)
+    assert not (ws / "mutants").exists() and not list(ws.rglob("*.pyc"))
+
+
+def test_grade_does_not_copy_workspace_caches(svc, tmp_path, monkeypatch):
+    # 채점은 작업 공간의 fin_service를 복사해 돌린다. 작업 공간에서 테스트가 돌며 생긴 __pycache__까지 가져오면
+    # diff에 보이는 소스가 아니라 캐시된 바이트코드가 채점될 여지가 있다 → 제외 목록이 실제로 적용되는지 본다
+    from secure_fin_agent.mcp_server import sandbox
+
+    ws = incidents.prepare("01", tmp_path / "ws", root=svc)
+    (ws / "fin_service" / "__pycache__").mkdir(exist_ok=True)
+    (ws / "fin_service" / "__pycache__" / "tax.cpython-312.pyc").write_bytes(b"x")
+    seen = []
+
+    def fake(target, backend="none", **kw):
+        seen.append(sorted(p.name for p in Path(target).rglob("*.pyc")))
+        return {"status": "failed", "summary": "", "failed": [], "output_tail": ""}
+
+    monkeypatch.setattr(sandbox, "run_tests", fake)
+    incidents.grade("01", ws, root=svc)
+    assert seen == [[]]
+
+
+def test_expected_test_count_is_cached_per_root(svc, tmp_path, monkeypatch):
+    # 살아남음(뮤테이션): 캐시 키를 None으로 바꿔도 통과했다 → 서비스 사본이 여러 개면 첫 사본의 개수를 모두에 쓴다
+    monkeypatch.setattr(incidents, "_EXPECTED", {})
+    other = tmp_path / "other"
+    shutil.copytree(svc, other)
+    (other / "tests" / "test_more.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    assert incidents.expected_test_count(other) == incidents.expected_test_count(svc) + 1
+
+
+def test_verify_only_requested_scenarios(svc):
+    # 살아남음(뮤테이션): `ids or 전체`를 `ids and 전체`로 바꿔도 통과했다 (요청과 무관하게 전체를 돎)
+    assert set(incidents.verify(["01"], root=svc)) == {"01"}

@@ -1,0 +1,240 @@
+"""방어 코드 뮤테이션 테스트 결과 수집·보고 (Day 10 늦은 검토).
+
+    uv run mutmut run --max-children 4                         # pyproject [tool.mutmut]의 방어 코드 6개 파일
+    uv run python -m secure_fin_agent.eval.mutation_guards collect --fresh   # 전체 실행 직후. 결과 → eval/mutation/guards.json
+    uv run python -m secure_fin_agent.eval.mutation_guards followup [여전히 생존한 변형...]   # 일부만 다시 돌린 뒤
+    uv run python -m secure_fin_agent.eval.mutation_guards report    # JSON → docs/mutation-report.md 표
+
+문서의 숫자는 손으로 옮기지 않는다 (CLAUDE.md §1). 표는 JSON에서 만들고 tests/test_doc_numbers.py가 대조한다.
+JSON에는 변형한 소스 파일의 해시를 남겨, 코드가 바뀐 뒤 옛 결과를 그대로 쓰면 테스트가 실패한다.
+
+살아남은 변형은 diff를 함께 저장하고 '문자열만 바뀐 변형'(로그·오류 문구)을 기계적으로 구분한다.
+그 외 생존은 사람이 하나씩 분류한다 (동등 변형인지, 테스트 공백인지) → 보고서 본문.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+from secure_fin_agent.config import PROJECT_ROOT
+
+RESULT_FILE = PROJECT_ROOT / "eval" / "mutation" / "guards.json"
+DOC = PROJECT_ROOT / "docs" / "mutation-report.md"
+BEGIN, END = "<!-- guards:begin -->", "<!-- guards:end -->"
+SOURCES = ["src/secure_fin_agent/mcp_server/workspace.py", "src/secure_fin_agent/agent/graph.py",
+           "src/secure_fin_agent/orchestrator/states.py", "src/secure_fin_agent/orchestrator/store.py",
+           "src/secure_fin_agent/orchestrator/worker.py", "src/secure_fin_agent/eval/incidents.py"]
+STATUSES = ["killed", "survived", "no tests", "timeout", "suspicious"]
+LINE = re.compile(r"^\s*(secure_fin_agent\.\S+): (.+)$")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def module_of(mutant: str) -> str:
+    """secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_8 → orchestrator/store.py"""
+    parts = mutant.split(".")
+    i = next(k for k, p in enumerate(parts) if p.startswith("x"))
+    return "/".join(parts[1:i]) + ".py"
+
+
+def _strip_strings(line: str) -> str:
+    """문자열 리터럴을 S로 바꾼다. f-string은 {} 안의 식을 남긴다 (식이 바뀐 변형은 '문구'가 아니다: 독립 검토 지적).
+    diff 한 줄 단위라 여러 줄 문자열의 시작·끝이 잘려 있을 수 있다 → 닫는 따옴표가 없으면 줄 끝까지를 문자열로 본다."""
+    out, i, n = [], 0, len(line)
+    while i < n:
+        m = re.match(r"([rRbBuUfF]{0,2})('|\")", line[i:])
+        if not m or (i > 0 and (line[i - 1].isalnum() or line[i - 1] == "_") and not m.group(1)):
+            out.append(line[i])
+            i += 1
+            continue
+        prefix, q = m.group(1).lower(), m.group(2)
+        j, exprs = i + m.end(), []
+        while j < n and line[j] != q:
+            if line[j] == "\\":
+                j += 2
+                continue
+            if "f" in prefix and line[j] == "{":
+                if line[j + 1:j + 2] == "{":
+                    j += 2
+                    continue
+                depth, k = 1, j + 1
+                while k < n and depth:
+                    depth += {"{": 1, "}": -1}.get(line[k], 0)
+                    k += 1
+                exprs.append(line[j + 1:k - 1])
+                j = k
+                continue
+            j += 1
+        out.append("S" + "".join("{" + e + "}" for e in exprs))
+        i = j + 1
+    return "".join(out)
+
+
+def string_only(minus: str, plus: str) -> bool:
+    """문자열 리터럴 안의 글자만 바뀐 변형인가 (f-string의 {} 식은 코드로 본다)."""
+    return minus != plus and _strip_strings(minus) == _strip_strings(plus)
+
+
+CATEGORIES = ["메시지 문구", "여러 줄 문자열의 이어진 줄", "인코딩·JSON 표기", "로그·예외 인자", "기본값 인자", "실행 기록",
+              "사람이 분류"]
+_ENC = re.compile(r",?\s*(encoding|ensure_ascii)=[^,)]*")
+_GET_DEFAULT = re.compile(r"\.get\(([^,()]+?)(?:,[^()]*)?\)")
+
+
+def _same_without(pattern: re.Pattern, minus: str, plus: str, repl: str = "") -> bool:
+    return pattern.sub(repl, minus) == pattern.sub(repl, plus)
+
+
+def _same_prefix_before(token: str, minus: str, plus: str) -> bool:
+    """두 줄 모두 token을 갖고, 바뀐 곳이 token 뒤에만 있는가 (예: step(...) 호출 안만 바뀜)."""
+    i, j = minus.find(token), plus.find(token)
+    return i >= 0 and i == j and minus[:i] == plus[:i]
+
+
+def category(s: dict) -> str:
+    """살아남은 변형의 기계적 분류. 줄이 아니라 '바뀐 부분'을 본다: 해당 부분을 지웠을 때 두 줄이 같아지면 그 분류다.
+    규칙에 걸리지 않는 것은 '사람이 분류'로 남긴다. 분류는 바뀐 코드의 종류일 뿐 무해하다는 판정이 아니다."""
+    minus, plus = s["minus"], s["plus"]
+    if _same_without(_ENC, minus, plus):
+        return "인코딩·JSON 표기"
+    if s["string_only"]:
+        if re.search(r"\blog\.\w+\(|\braise\b|Error\(|print\(", minus):
+            return "메시지 문구"
+        if re.match(r'^(f|rf)?"', minus.strip()):
+            return "여러 줄 문자열의 이어진 줄"
+        return "사람이 분류"
+    if re.match(r"^log\.\w+\(", minus.strip()) or re.search(r"\b(\w*Error|Conflict|InvalidTransition)\(None\)", plus):
+        return "로그·예외 인자"
+    if _same_without(_GET_DEFAULT, minus, plus, r".get(\1)"):
+        return "기본값 인자"
+    if any(_same_prefix_before(t, minus, plus) for t in ("step(", "rec.update(")) or minus.strip().startswith(
+            ("rec = {", '"prompt_tokens": 0')):
+        return "실행 기록"
+    return "사람이 분류"
+
+
+def _mutmut(*args: str) -> str:
+    return subprocess.run([sys.executable, "-m", "mutmut", *args], cwd=PROJECT_ROOT, capture_output=True,
+                          text=True, check=True).stdout
+
+
+TESTS = ["tests/test_workspace_write.py", "tests/test_agent_graph.py", "tests/test_orchestrator.py",
+         "tests/test_mcp_tools.py", "tests/test_incidents.py", "tests/test_workspace_read.py"]
+COPIED_HELPERS = ["src/secure_fin_agent/agent/llm.py"]   # 변형하지 않지만 테스트가 기대는 파일 (가짜 LLM)
+
+
+def _statuses() -> dict[str, str]:
+    return {m.group(1): m.group(2) for line in _mutmut("results", "--all", "true").splitlines()
+            if (m := LINE.match(line))}
+
+
+def collect(fresh: bool = False) -> dict:
+    """fresh=True: mutants/를 지우고 전체를 다시 돌린 직후 (make mutation-guards). 기존 결과와 달라도 새 기준으로 쓴다."""
+    statuses = _statuses()
+    if not statuses:
+        raise SystemExit("mutmut 결과 없음 (먼저 uv run mutmut run)")
+    if RESULT_FILE.exists() and not fresh:
+        old = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+        same_code = all(_sha256(PROJECT_ROOT / s) == h for s, h in old["sources_sha256"].items())
+        if same_code and old["statuses"] != statuses:
+            # 독립 검토 지적: 전체 실행 뒤 일부 변형만 다시 돌린 상태를 collect하면 '테스트 추가 전' 표에 섞여 들어간다
+            raise SystemExit("코드는 그대로인데 결과가 기존 전체 실행과 다름 = 부분 재실행이 섞임 → "
+                             "followup으로 기록하거나, rm -rf mutants 후 전체를 다시 돌릴 것")
+    unchecked = [n for n, s in statuses.items() if s == "not checked"]
+    if unchecked:
+        raise SystemExit(f"검사 안 된 변형 {len(unchecked)}개 → mutmut run을 끝까지 돌릴 것")
+    survivors = {}
+    for name in sorted(n for n, s in statuses.items() if s == "survived"):
+        diff = [ln for ln in _mutmut("show", name).splitlines() if ln[:1] in "+-" and ln[:3] not in ("+++", "---")]
+        minus = " ".join(ln[1:].strip() for ln in diff if ln.startswith("-"))
+        plus = " ".join(ln[1:].strip() for ln in diff if ln.startswith("+"))
+        survivors[name] = {"minus": minus, "plus": plus, "string_only": string_only(minus, plus)}
+    git = subprocess.run(["git", "status", "--porcelain"], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
+    result = {"tool": "mutmut 3.8.1", "commit": commit.strip(), "git_dirty": bool(git.strip()),
+              "sources_sha256": {s: _sha256(PROJECT_ROOT / s) for s in SOURCES},
+              "statuses": dict(sorted(statuses.items())), "survivors": survivors}
+    RESULT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    RESULT_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return result
+
+
+def followup(still_survived: list[str]) -> dict:
+    """전체 실행 뒤 테스트를 추가하고 일부 변형만 다시 돌린 결과를 기록한다 (기준 표는 그대로 둔다).
+
+    다시 돌려 잡힌 변형은 mutmut 결과에서 '생존 → 잡힘'으로 바뀐 것으로 찾는다. 다시 돌렸는데도 살아남은 변형은
+    결과가 바뀌지 않아 구분할 수 없으므로 이름을 직접 넘긴다. mutants/ 안의 테스트 사본이 저장소와 같아야 한다
+    (다른 테스트로 돌린 결과를 기록하지 않도록)."""
+    base = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    for f in TESTS + COPIED_HELPERS:
+        copy = PROJECT_ROOT / "mutants" / f
+        if not copy.exists() or _sha256(copy) != _sha256(PROJECT_ROOT / f):
+            raise SystemExit(f"mutants/{f}가 저장소 파일과 다름 → 복사한 뒤 해당 변형을 다시 돌릴 것")
+    now = _statuses()
+    killed = sorted(n for n, s in base["survivors"].items() if now.get(n) == "killed")
+    unknown = [n for n in still_survived if n not in base["survivors"] or now.get(n) != "survived"]
+    if unknown:
+        raise SystemExit(f"기준 생존 변형이 아니거나 지금 생존이 아님: {unknown}")
+    base["followup"] = {"rerun_killed": killed, "rerun_survived": sorted(still_survived),
+                        "tests_sha256": {f: _sha256(PROJECT_ROOT / f) for f in TESTS + COPIED_HELPERS}}
+    RESULT_FILE.write_text(json.dumps(base, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return base["followup"]
+
+
+def summarize(result: dict) -> dict[str, dict[str, int]]:
+    """파일별 상태 개수 + 생존 중 문자열만 바뀐 것의 개수."""
+    rows: dict[str, Counter] = {}
+    for name, status in result["statuses"].items():
+        rows.setdefault(module_of(name), Counter())[status] += 1
+    for name, s in result["survivors"].items():
+        if s["string_only"]:
+            rows[module_of(name)]["survived_string_only"] += 1
+    return {k: dict(v) for k, v in sorted(rows.items())}
+
+
+def render_markdown(result: dict) -> str:
+    rows = summarize(result)
+    total = Counter()
+    lines = ["| 파일 | 변형 수 | 잡힘 | 생존 (그중 문구만 바뀜) | 테스트 없음 | 기타 | 점수 |", "|---|---|---|---|---|---|---|"]
+
+    def fmt(name: str, c: Counter | dict) -> str:
+        n = sum(c.get(s, 0) for s in STATUSES)
+        killed, surv, nt = c.get("killed", 0), c.get("survived", 0), c.get("no tests", 0)
+        other = n - killed - surv - nt
+        return (f"| {name} | {n} | {killed} | {surv} ({c.get('survived_string_only', 0)}) | {nt} | {other} | "
+                f"{100 * killed / n:.1f}% |")
+
+    for mod, c in rows.items():
+        lines.append(fmt(f"`{mod}`", c))
+        total.update(c)
+    lines.append(fmt("**합계**", total))
+    cats = Counter(category(s) for s in result["survivors"].values())
+    lines += ["", "살아남은 변형의 기계적 분류 (규칙: `mutation_guards.category`)", "",
+              "| 분류 | 개수 |", "|---|---|", *(f"| {c} | {cats.get(c, 0)} |" for c in CATEGORIES)]
+    if fu := result.get("followup"):
+        k, sv = len(fu["rerun_killed"]), len(fu["rerun_survived"])
+        lines += ["", (f"전체 실행 뒤 테스트를 추가하고 생존 변형 {k + sv}개를 골라 다시 돌림: 잡힘 {k}, 여전히 생존 {sv} "
+                       "(목록: guards.json `followup`). 위 표는 추가 전 값이다.")]
+    return "\n".join(lines)
+
+
+def report() -> None:
+    result = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    text = DOC.read_text(encoding="utf-8")
+    start, end = text.index(BEGIN) + len(BEGIN), text.index(END)
+    DOC.write_text(text[:start] + "\n" + render_markdown(result) + "\n" + text[end:], encoding="utf-8")
+    print(render_markdown(result))
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "followup":
+        followup(sys.argv[2:])
+    else:
+        {"collect": lambda: collect(fresh="--fresh" in sys.argv), "report": report}[sys.argv[1]]()

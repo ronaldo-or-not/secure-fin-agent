@@ -36,12 +36,12 @@ def _item(c: Chunk) -> dict:
 
 
 class _Corpus:
-    def __init__(self, chunks: list[Chunk], encoder, model: str):
+    def __init__(self, chunks: list[Chunk], encoder, model: str, cache=None):
         if not chunks:
             raise ValueError("빈 코퍼스")
         self.by_id = {c.chunk_id: c for c in chunks}
         self.bm25 = BM25Index(chunks)
-        self.vector = VectorIndex(chunks, encoder, model) if encoder is not None else None
+        self.vector = VectorIndex(chunks, encoder, model, cache) if encoder is not None else None
 
     def keyword(self, q: str, k: int) -> list[dict]:
         return [_item(self.by_id[i]) for i in self.bm25.search(q, k)]
@@ -52,19 +52,19 @@ class _Corpus:
 
 class SearchIndex:
     def __init__(self, workspace: Path, knowledge_dir: Path, law_dir: Path | None, retrieval: str,
-                 encoder=None, model: str = EMBEDDING_MODEL):
+                 encoder=None, model: str = EMBEDDING_MODEL, cache=None):
         if retrieval not in {"vector", "bm25"}:
             raise ValueError(f"retrieval은 vector 또는 bm25: {retrieval!r}")
         if retrieval == "vector" and encoder is None:
             raise ValueError("retrieval=vector 인데 임베딩 인코더가 없음 (조용히 BM25로 바꾸지 않는다)")
         enc = encoder if retrieval == "vector" else None
         self.retrieval = retrieval
-        self.code = _Corpus(chunk_package(workspace), enc, model)
+        self.code = _Corpus(chunk_package(workspace), enc, model, cache)
         docs = load_dir(knowledge_dir / "runbooks") + load_dir(knowledge_dir / "incidents")
-        self.knowledge = _Corpus([c for d in docs for c in chunk_markdown(d)], enc, model)
+        self.knowledge = _Corpus([c for d in docs for c in chunk_markdown(d)], enc, model, cache)
         laws = [c for x in sorted(law_dir.glob("*.xml")) for c in parse_law_xml(x, x.stem.replace("_", " "))] \
             if law_dir and law_dir.exists() else []
-        self.laws = _Corpus(laws, enc, model) if laws else None
+        self.laws = _Corpus(laws, enc, model, cache) if laws else None
 
     KEYWORD_EXTRA = 3
 
