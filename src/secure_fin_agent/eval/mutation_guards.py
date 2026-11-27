@@ -126,6 +126,28 @@ def category(s: dict) -> str:
     return "사람이 분류"
 
 
+# ── 변형마다의 판정 (eval/mutation/verdicts.yaml) ──
+VERDICT_FILE = PROJECT_ROOT / "eval" / "mutation" / "verdicts.yaml"
+VERDICTS = ["equivalent", "gap", "untested"]   # 동등 / 남긴 공백 / 일부러 검사하지 않는 글자
+
+
+def _enc_norm(x: str) -> str:
+    x = re.sub(r"\s+", "", re.sub(r'encoding=(?:"utf-8"|None)', "", x))
+    return x.replace(",)", ")").replace("(,", "(").replace(",,", ",")
+
+
+# 기계적으로 다시 확인할 수 있는 판정 이유. verdicts.yaml에서 rule이 붙은 이유는 이 함수와 양방향으로 맞아야 한다
+# (그 이유가 붙은 변형은 모두 규칙을 만족하고, 규칙을 만족하는 생존 변형은 모두 그 이유가 붙는다).
+VERDICT_RULES = {
+    "log_or_message": lambda s: category(s) in ("메시지 문구", "로그·예외 인자"),
+    "enc_upper": lambda s: s["plus"] != s["minus"] and s["plus"] == s["minus"].replace('"utf-8"', '"UTF-8"'),
+    "enc_locale": lambda s: ('encoding="utf-8"' in s["minus"] and 'encoding="utf-8"' not in s["plus"]
+                             and _enc_norm(s["minus"]) == _enc_norm(s["plus"])),
+    "ensure_none": lambda s: (s["plus"] != s["minus"]
+                              and s["plus"] == s["minus"].replace("ensure_ascii=False", "ensure_ascii=None")),
+}
+
+
 def _mutmut(*args: str) -> str:
     return subprocess.run([sys.executable, "-m", "mutmut", *args], cwd=PROJECT_ROOT, capture_output=True,
                           text=True, check=True).stdout
@@ -231,6 +253,21 @@ def render_markdown(result: dict) -> str:
         k, sv = len(fu["rerun_killed"]), len(fu["rerun_survived"])
         lines += ["", (f"전체 실행 뒤 테스트를 추가하고 생존 변형 {k + sv}개를 골라 다시 돌림: 잡힘 {k}, 여전히 생존 {sv} "
                        "(목록: guards.json `followup`). 위 표는 추가 전 값이다.")]
+    if VERDICT_FILE.exists():
+        import yaml
+        v = yaml.safe_load(VERDICT_FILE.read_text(encoding="utf-8"))
+        if v["run"] == result.get("run"):
+            codes = Counter(v["mutants"][n] for n in result["survivors"] if n in v["mutants"])
+            by_verdict = Counter()
+            for code, n in codes.items():
+                by_verdict[v["reasons"][code]["verdict"]] += n
+            names = {"equivalent": "동등", "gap": "남긴 공백", "untested": "일부러 검사 안 함 (문구)"}
+            lines += ["", f"생존 변형마다의 판정 (eval/mutation/verdicts.yaml, {sum(codes.values())}개)", "",
+                      "| 판정 | 개수 | 이유 코드 (개수) |", "|---|---|---|"]
+            for verdict in VERDICTS:
+                detail = ", ".join(f"`{c}` {n}" for c, n in sorted(codes.items(), key=lambda x: (-x[1], x[0]))
+                                   if v["reasons"][c]["verdict"] == verdict)
+                lines.append(f"| {names[verdict]} | {by_verdict[verdict]} | {detail} |")
     return "\n".join(lines)
 
 

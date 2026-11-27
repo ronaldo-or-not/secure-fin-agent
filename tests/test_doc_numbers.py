@@ -94,6 +94,38 @@ def test_guard_mutation_results_match_current_code_and_are_consistent(run):
         assert set(fu["tests_sha256"]) == set(mg.TESTS + mg.COPIED_HELPERS)
 
 
+VERDICTS = (__import__("yaml").safe_load(mg.VERDICT_FILE.read_text(encoding="utf-8"))
+            if mg.VERDICT_FILE.exists() else None)
+
+
+@pytest.mark.skipif(VERDICTS is None, reason="판정 기록 없음")
+def test_every_survivor_has_a_checkable_verdict():
+    # 변형마다의 판정: 생존 변형과 정확히 같은 집합, 허용된 판정, 규칙이 붙은 이유는 저장된 diff에서 양방향으로 다시 확인
+    survivors = GUARD_RUNS[VERDICTS["run"]]["survivors"]
+    reasons, mutants = VERDICTS["reasons"], VERDICTS["mutants"]
+    assert set(mutants) == set(survivors), "생존 변형과 판정 목록이 다름 → verdicts.yaml 갱신"
+    assert set(mutants.values()) <= set(reasons), "정의되지 않은 이유 코드"
+    assert set(reasons) <= set(mutants.values()), "쓰이지 않는 이유 코드"
+    for code, r in reasons.items():
+        assert r["verdict"] in mg.VERDICTS and r["text"].strip(), code
+        assert r.get("rule") in (None, *mg.VERDICT_RULES), code
+    for name, s in survivors.items():
+        first = next((rule for rule, f in mg.VERDICT_RULES.items() if f(s)), None)
+        assert reasons[mutants[name]].get("rule") == first, (name, mutants[name], first)
+
+
+def test_verdict_rules():
+    upper = {"minus": 'p.read_text(encoding="utf-8")', "plus": 'p.read_text(encoding="UTF-8")'}
+    assert mg.VERDICT_RULES["enc_upper"](upper) and not mg.VERDICT_RULES["enc_locale"](upper)
+    for plus in ['p.write_text(t, )', 'p.write_text(t, encoding=None)']:
+        assert mg.VERDICT_RULES["enc_locale"]({"minus": 'p.write_text(t, encoding="utf-8")', "plus": plus})
+    assert not mg.VERDICT_RULES["enc_locale"]({"minus": 'p.write_text(t, encoding="utf-8")', "plus": 'p.write_text(None, )'})
+    assert mg.VERDICT_RULES["ensure_none"]({"minus": "json.dumps(x, ensure_ascii=False)",
+                                            "plus": "json.dumps(x, ensure_ascii=None)"})
+    assert not mg.VERDICT_RULES["ensure_none"]({"minus": "json.dumps(x, ensure_ascii=False)",
+                                                "plus": "json.dumps(x, ensure_ascii=True)"})
+
+
 def test_string_only_classification():
     assert mg.string_only('log.info("a %s", x)', 'log.info("XXa %sXX", x)')
     assert not mg.string_only('if a > b:', 'if a >= b:')
