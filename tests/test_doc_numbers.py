@@ -140,3 +140,11 @@ def test_string_only_classification():
     assert mg.string_only("m = d['key']", "m = d['KEY']") and not mg.string_only('s = "a"', 's = "a"')
     assert not mg.string_only('t = "가" + x', 't = "가" - x')
     assert mg.module_of("secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_8") == "orchestrator/store.py"
+
+
+def test_agent_eval_doc_table_matches_runs():
+    from secure_fin_agent.eval import agent_eval as ae
+
+    text = ae.DOC.read_text(encoding="utf-8")
+    table = text[text.index(ae.BEGIN) + len(ae.BEGIN):text.index(ae.END)].strip()
+    assert table == ae.render_markdown(ae.load_runs()), "표를 손으로 고쳤거나 결과가 바뀜 → agent_eval report"

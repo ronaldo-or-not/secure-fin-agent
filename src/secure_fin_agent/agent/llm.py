@@ -25,6 +25,7 @@ class LLMReply:
     prompt_tokens: int = 0
     output_tokens: int = 0
     error: str | None = None
+    done_reason: str | None = None   # Ollama 종료 이유 (length면 출력 상한에 걸려 잘림)
 
 
 LLM = Callable[[str, list[dict], dict], LLMReply]  # (노드 이름, 메시지, 스키마) → 답
@@ -45,7 +46,7 @@ def ollama(host: str, model: str = MODEL, timeout: float = 900) -> LLM:
         except json.JSONDecodeError as e:
             parsed, error = None, f"JSON 오류: {e}"
         return LLMReply(parsed if isinstance(parsed, dict) else None, raw, round(time.perf_counter() - start, 2),
-                        body.get("prompt_eval_count") or 0, body.get("eval_count") or 0, error)
+                        body.get("prompt_eval_count") or 0, body.get("eval_count") or 0, error, body.get("done_reason"))
     return call
 
 

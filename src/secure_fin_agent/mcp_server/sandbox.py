@@ -67,8 +67,31 @@ def _bwrap_prefix(workspace: Path) -> list[str]:
     return cmd
 
 
+def _junit_counts(path: Path) -> dict | None:
+    """pytest --junitxml 결과의 개수 (testsuite 속성 합). 파일이 없거나 깨졌으면 None (예: 테스트 전에 프로세스가 끝남)."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    counts = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")}
+    counts["passed"] = counts["tests"] - counts["failures"] - counts["errors"] - counts["skipped"]
+    return counts
+
+
 def run_tests(workspace: Path, selectors: list[str] | None = None, backend: str = "bwrap",
-              timeout: int = 300) -> dict:
+              timeout: int = 300, junit: bool | Path = False) -> dict:
+    """junit=True면 pytest --junitxml로 테스트 개수를 따로 센다 (채점 v2: 요약 줄 글자 대신 구조화된 개수).
+    결과 파일은 작업 공간 밖의 새 임시 폴더에 쓰고, bwrap에서는 그 폴더만 쓰기 가능으로 붙인다.
+    한계: 테스트되는 코드도 같은 프로세스라 그 파일을 쓸 수 있다 (실수로 생기는 오판을 막는 장치이지 위조 방지가 아니다)."""
+    if junit is True:
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="sfa-junit-") as d:
+            out = run_tests(workspace, selectors, backend, timeout, junit=Path(d))
+        return out
     workspace = Path(workspace).resolve()
     selectors = selectors or ["tests"]
     for s in selectors:
@@ -80,7 +103,13 @@ def run_tests(workspace: Path, selectors: list[str] | None = None, backend: str 
         prefix = []
     else:
         raise SandboxError(f"지원하지 않는 샌드박스: {backend!r}")
-    cmd = [*prefix, sys.executable, "-m", "pytest", *selectors, "-q", "--tb=short", "-rfE", "-p", "no:cacheprovider"]
+    extra = []
+    if isinstance(junit, Path):
+        if backend == "bwrap":
+            prefix = [*prefix, "--bind", str(junit), str(junit)]
+        extra = [f"--junitxml={junit / 'junit.xml'}"]
+    cmd = [*prefix, sys.executable, "-m", "pytest", *selectors, "-q", "--tb=short", "-rfE", "-p", "no:cacheprovider",
+           *extra]
     env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(workspace), "PYTHONDONTWRITEBYTECODE": "1",
            "HOME": str(Path.home()), "LANG": "C.UTF-8",
            "COLUMNS": "400"}  # 요약 줄의 실패 이유가 화면 폭에 맞춰 잘리지 않게 (Day 10: "AssertionEr..."로 잘려 재현 판정 오류)  # 부모 프로세스의 환경변수(키 등)를 넘기지 않는다
@@ -88,13 +117,17 @@ def run_tests(workspace: Path, selectors: list[str] | None = None, backend: str 
         proc = subprocess.run(cmd, cwd=workspace, env=env, capture_output=True, text=True, timeout=timeout,
                               check=False)
     except subprocess.TimeoutExpired:
-        return {"status": "timeout", "timeout_s": timeout, "sandbox": backend, "unsandboxed": backend == "none"}
+        timed_out = {"status": "timeout", "timeout_s": timeout, "sandbox": backend, "unsandboxed": backend == "none"}
+        return {**timed_out, "junit": None} if extra else timed_out
     out = proc.stdout + proc.stderr
     failed = sorted({m.group(2) for line in proc.stdout.splitlines() if (m := _RESULT_LINE.match(line))})
     summary = next((ln for ln in reversed(proc.stdout.splitlines()) if re.search(r"\d+ (passed|failed|error)", ln)), "")
     status = {0: "passed", 1: "failed"}.get(proc.returncode, "error")
-    return {"status": status, "exit_code": proc.returncode, "summary": summary.strip("= "), "failed": failed,
-            "output_tail": out[-MAX_OUTPUT:], "sandbox": backend, "unsandboxed": backend == "none"}
+    result = {"status": status, "exit_code": proc.returncode, "summary": summary.strip("= "), "failed": failed,
+              "output_tail": out[-MAX_OUTPUT:], "sandbox": backend, "unsandboxed": backend == "none"}
+    if extra:
+        result["junit"] = _junit_counts(junit / "junit.xml")
+    return result
 
 
 def default_backend() -> str:

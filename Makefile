@@ -47,7 +47,7 @@ check-server:
 
 sync-server: check-server
 	rsync -az --delete -e "ssh -p $(SERVER_PORT)" \
-	  --exclude .env --exclude .env.pipeline --exclude .server.mk --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
+	  --exclude /mutants --exclude .env --exclude .env.pipeline --exclude .server.mk --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
 	  --exclude 'data/raw/*' --exclude 'data/outbox/*' --exclude 'data/inbox/*' --exclude 'data/index/embeddings' \
 	  --exclude 'data/processed/*' --exclude 'data/index/*' --exclude 'data/transfer/*' --exclude 'models/*' \
 	  --filter 'protect data/eval/**' \

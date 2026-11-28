@@ -1,0 +1,59 @@
+name: agent-eval-day11
+reviewed_at: '2026-11-28'
+reviewer: 독립 검토 에이전트 (설계·코드·PILOT 형식 확인·채점기 대조 실험만 제공, 평가 시나리오 측정 결과 없음)
+history:
+- '1차: changes_requested. blocker 1(Agent 내부 도구 오류가 정상 실패로 기록), major 8(재실행·평균 규칙, 해석 규칙 구체화, 해석 규칙·uv.lock 관문 누락, 다른 버전 회차 혼합, 원값 보존, 요약 열, Agent find 복사 실패 처리, 보호 장치 표시 분모·정의)'
+- '2차: changes_requested. major 1(N1: 회차 번호가 커밋마다 1부터 시작해 평균 규칙이 깨짐), minor 6'
+- '3차: approved (N1·n1~n4·n6 반영 확인). minor 2건(끊긴 회차가 재실행 상한을 비켜 감, 진단값 샌드박스 미검사)은 승인 후 코드로 반영 (averaged_runs·summarize, 테스트 추가)'
+evidence:
+  grader_controls_bwrap: 'GPU 서버 bwrap, scoring_v2.grade: 미수정 11개 모두 실패, 주입 파일 원복 11개 모두 통과(junit 통과 = 요약 통과 = 192), os._exit(0) 우회 incomplete(junit 없음). 측정 커밋에서 다시 돌린다'
+  pilot_format: '서버 PILOT(시험용 버그): llm_only 원인 O 수정 O, rag 원인 X 수정 X, agent failed(재시도 상한, 원인 O). 오류 없음, agent llm_log 6건 done_reason stop, 최대 입력 5,125 토큰'
+  ollama_prompt_eval_count: '서버 Ollama 0.40.18: 긴 접두어가 같은 요청 2회와 끝만 다른 요청 1회 모두 prompt_eval_count 2420 (캐시 접두어를 빼지 않음)'
+  hand_made_answers: tests/test_scoring_v2.py(정답 수정 11, 다르게 쓴 정답, os._exit, Day 7 B1 09 보호 장치 제거, 메서드 이름 연결·애매·없는 이름), tests/test_agent_eval.py(가짜 LLM Agent 행, 도구 오류 → 오류 행, failed 진단, 평균·재실행·회차 번호 규칙)
+targets:
+  eval/incidents/scenarios.yaml: 7ca9923326be129ac494bc878f26a3e8174a6c822964a4e2025281667c783f47
+  eval/incidents/expected_failures.json: cc8cc5fbafaa7383b60d4ac0d92d21e6aef5d7f5d58955b22fee800817082042
+  services/fin_service: 52f41f73a2ea3979b849c1a1e4b6d9fc249a9003ff9039d354e7f80a280b48dd
+  knowledge: 155101c2872ef7ed35a64011fefa258752ac4081b135b3d1e13998d84351fff4
+  src/secure_fin_agent/eval/baseline.py: b3101365a1e17cb06295b5e22d90e55bfacdd3a69d44aae7ce1ddbee67b9c29e
+  src/secure_fin_agent/eval/incidents.py: 9d0630807c020a1b5df9a12e28236966d242c8d2dea791fd39ded29002b1f0c5
+  src/secure_fin_agent/eval/preflight.py: d4e60ca5e8a8490586545182736daec7f39201f2a18932eca2cc9368879e50f0
+  src/secure_fin_agent/ingest/code_chunker.py: 3f0ce8d181fbdecc6bf40219dc0f5a072f5e6183b7548963b9520e3d9ab3a9e2
+  src/secure_fin_agent/ingest/doc_chunker.py: 83da0a84ce9ae2285ade93efc81b4fe6ccd69b6a93ba69affa024dbe7664e02e
+  src/secure_fin_agent/ingest/loaders.py: 5f4abf132675f6a5d48bf88792a8ea168f1fd3cfda3c3aed5f988b856a7ef2c1
+  src/secure_fin_agent/mcp_server/sandbox.py: 0bbe268742e36704caccc7900ab8782d28704dacb3b7edd039b3cff08bb5c437
+  src/secure_fin_agent/mcp_server/search.py: a28b7d8ff635c4d3a14837328ead21fe831afc9d8fa721c442a223994f29b18b
+  src/secure_fin_agent/retrieval/embed.py: ba9417217556f25d5aed50146512f1283bf38d9a22ce05272410d3ce9bda440d
+  src/secure_fin_agent/retrieval/bm25.py: d142c60c6fdf5ea9b6038c90e2a8ac8420c9efe36c0d05c8b53194a3b7247a4b
+  src/secure_fin_agent/eval/agent_eval.py: add4bb33ad5776c3bd6971ec6f163943a9724cb768a734b1fbf48365f30041b1
+  src/secure_fin_agent/eval/scoring_v2.py: 9261a519c3569d9cf66d8b1dee7a292f059869db8b337d71b952bd4c4775f05e
+  docs/agent-eval-design.md: 84bfe08d531831248684cd3b83bc277eadd36cf6c7aab1efeb48350db456b177
+  uv.lock: cf2e697b5b516206e0def57937e46040f0c02d448096e8c744490d8fe171248c
+  src/secure_fin_agent/agent/graph.py: 4def2268a4dc138f70a0bbdf8a8edcfd022ccd93703325b2157674b06124ebba
+  src/secure_fin_agent/agent/tools.py: be7c5dc00110264454b3eab8b6b0b20e4d8a924e6d5275b0a472724573bf10a0
+  src/secure_fin_agent/agent/llm.py: 2168614a2f4de617837b8d6a18e30ed5017fb4aad7eddc1e3ac0a687152594ca
+  src/secure_fin_agent/agent/run.py: 51229548bdf12a675bcda1894c62285c46fa78a14e5c8487fdecd6778af9343d
+  src/secure_fin_agent/agent/pilot.py: cc161f490b2810575b046e399271a4147023853269883a5ba00ec10813f0b21a
+  src/secure_fin_agent/mcp_server/workspace.py: 1f701d149b669208890a0586ffd5a8177be23553ee8675ea4357b847dcc6f755
+  src/secure_fin_agent/schema.py: e8d9b2a654ffa93cf754288d5aff12a890a330552686628416f5b5f3f3f5387f
+  src/secure_fin_agent/ingest/legal_parser.py: 5be1763abec40f84269a6001ecfeaf1a8e4aaa146183ecc1d54ec78b390ae82e
+checklist:
+  equal_budget: 예산은 같지 않다. 기준선은 LLM 1회(코드 전체 문맥, 약 10~11k 입력 토큰), Agent는 LLM 3~6회(검색 조각과 파일 최대 3개 문맥, 별도 프롬프트)에 bwrap 테스트 실행이 더해진다. 이 실험은 같은 예산의 경쟁이 아니라 '툴·좁힌 문맥·재시도·자기 테스트를 묶어 준 경우'의 효과를 보며 요소별 효과는 분리하지
+    못한다. 행마다 LLM 호출 수·입력/출력 토큰(Ollama 0.40.18 prompt_eval_count는 캐시 접두어도 전부 센다는 것을 서버에서 확인)·시간을 기록해 표에 적는다. 시간은 기준선이 LLM 응답 시간, Agent가 테스트 포함 전체 시간이라 정의가 다르고 참고값이다. 결론은 '토큰 X배·호출 Y배를 쓰고 테스트를 돌리면 수정 성공이
+    Z건 다르다'로만 쓴다.
+  label_unit_alignment: 정답은 Day 7과 같다(버그 주입으로 바뀐 청크 + 바뀐 최상위 이름, 01·09 규칙 사전 등록). Agent 답은 결과의 root_cause(마지막 수정안, 없으면 원인 분석)이고 기준선과 같은 {file, function} 형식이며, 세 조건 모두 수정 전 작업 공간에서 같은 v2 함수로 판정한다. v2의 클래스
+    없는 메서드 이름 연결은 Day 7 기준선 결과에서 나온 사후 규칙이지만 Agent 결과를 보기 전에 고정해 세 조건에 똑같이 적용하고, 직접 만든 답(정답·다르게 쓴 정답·애매한 이름·없는 이름)으로 확인했다. 잘못된 수정은 엄격 기준과 관련 기준을 함께 보고한다.
+  edge_inputs: JSON 오류는 parse_error, 출력 상한 도달은 done_reason=length로 센다(Agent는 호출별 llm_log). 빈 수정안·find 불일치는 적용 실패로 재시도하고 이것만으로 끝난 Agent 실패는 따로 센다. 같은 수정안 반복은 멈춘다. 테스트 시간 초과는 timeout, 테스트 전에 프로세스를 끝내는 수정은
+    incomplete(junit 없음). Agent failed는 숨긴 채점 없이 수정 실패로 세고, 마지막 수정안은 새 작업 공간에서 진단값(주 지표 아님)으로 채점한다. LLM 연결·샌드박스·재귀 상한 같은 도구 오류는 Agent 내부에서 failed로 돌아와도 오류 행으로 분리하고 llm_log를 보존한다. 오류·중단·bwrap 아닌 채점이 있는 회차는
+    무효로 평균에서 빼고 다시 돌린다. 재실행은 조건별 최대 2회(후보는 번호 순 5개, 끊긴 회차도 자리를 차지), 상한에 닿으면 오류 회차도 평균에 넣고 오류는 실패로 센다. 프롬프트가 문맥을 넘을 위험은 호출별 context_risk로 표시한다.
+  independent_verification: 수정 성공은 Agent의 자기 판정과 독립이다. Agent가 볼 수 없던 숨긴 테스트를 포함한 원래 테스트 전체를 bwrap에서 다시 돌리고(작업 공간에서는 fin_service만 가져옴), junit 통과 수를 원래 테스트 수와 대조한다. 채점기는 서버 bwrap 대조 실험(미수정 11 실패, 정답 수정 11
+    통과, junit = 요약 = 192, os._exit 우회 incomplete)과 다르게 쓴 정답으로 확인했다. Agent 상태 × 숨긴 채점, 수정 성공 × 원인을 교차해 보고하고, 시나리오별 표와 llm_log로 원값을 직접 볼 수 있다.
+  library_assumptions: ① pytest --junitxml의 루트 태그와 bwrap 안 결과 폴더 쓰기는 서버 대조 실험에서 확인(192 = 192). ② Ollama 0.40.18의 prompt_eval_count는 같은 접두어를 다시 보내도 전체 입력을 센다(서버, 2420 세 번). format+think:false는 세 조건 PILOT에서
+    형식 정상, maxLength 강제 여부는 Agent 쪽에서 확인 못 함. ③ LangGraph 재귀 상한 28은 최장 경로 15노드보다 크며 넘으면 오류 행. ④ temperature 0에서도 Agent 결과는 실행마다 갈렸다(Day 10 PILOT 7회 중 F 5·failed 2, Day 11 failed) → 3회 반복, 회차 간 범위를 해석 규칙에
+    넣음. ⑤ 두 모듈의 모델·옵션 동일성은 테스트로 고정, langgraph·pytest 버전과 전체 커밋 해시를 provenance에, uv.lock을 관문 대상에.
+  pre_mortem: ① 비결정성이나 인프라 장애가 조건 간 차이로 보일 수 있다 → 오류 행의 error 종류, 같은 조건 회차 간 범위와 조건 간 차이 비교(effect_verdict), 시나리오별 다수결 짝 비교에서 차이가 몇 개 시나리오에 몰렸는지 확인. ② Agent 실패가 추론이 아니라 형식(find 복사 실패) 때문일 수 있다 → '적용 실패로만
+    끝난 실패' 수, llm_log의 propose 원답, failed 수정안 진단값 확인. ③ v2 채점이 조건마다 다르게 작용할 수 있다(메서드 이름 연결, 보호 문 표시의 거짓 양성·음성) → v2 기준선 행을 Day 7 v1 행과 시나리오별로 대조(바뀐 행은 이름 연결·junit·재실행 변동으로 설명돼야 함), cause_unmapped 행의 원답
+    확인, 보호 문 표시 행은 지운 보호 문 이름을 사람이 확인.
+findings: '1차 blocker·major 8, 2차 major 1(N1)·minor 6 모두 반영 (내용은 history와 docs/agent-eval-design.md). 3차 minor 2건(끊긴 회차의 상한 우회, 진단값 샌드박스)은 승인 후 코드로 막음. Agent find 복사 실패(M7)는 (a) 지금 Agent를 그대로 재고 ''적용 실패로만
+  끝난 실패''를 따로 세기로 결정. 남은 한계: PILOT은 v2 채점 경로를 거치지 않음(대조 실험과 가짜 LLM 테스트로 대신), 행 하나의 시간 상한 없음, 보호 문 표시의 거짓 양성·음성(설계 문서).'
+verdict: approved
