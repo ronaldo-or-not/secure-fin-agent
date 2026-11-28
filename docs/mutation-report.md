@@ -128,13 +128,15 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 | 실행 기록 | 23 |
 | 사람이 분류 | 311 |
 
+전체 실행 뒤 테스트를 추가하고 생존 변형 152개를 골라 다시 돌림: 잡힘 69, 여전히 생존 83 (목록: guards-linux.json `followup`). 위 표는 추가 전 값이다.
+
 생존 변형마다의 판정 (eval/mutation/verdicts.yaml, 566개)
 
-| 판정 | 개수 | 이유 코드 (개수) |
-|---|---|---|
-| 동등 | 238 | `STATE_KEY_DEFAULT` 53, `ENC_UPPER` 21, `COUNT_DEFAULT` 17, `LIB_DEFAULT` 15, `SEVERITY_VALIDATED` 15, `ENSURE_STORAGE` 14, `FINGERPRINT_STABLE` 14, `ENV_LAYOUT` 12, `ENSURE_NONE` 11, `EDIT_DEFAULT` 8, `RECURSION_SLACK` 7, `DEAD_INIT` 6, `GUARD_NONE_INPUT` 6, `TEST_SEAM` 6, `LINENO_ALWAYS` 5, `READ_FILTER` 5, `CHECK_FALSE` 4, `COPY_IGNORE` 4, `SPLIT_EQ` 4, `TMP_NAME` 4, `GIT_DASHDASH` 3, `JSON_INDENT` 3, `ACTORS_FIRST` 1 |
-| 남긴 공백 | 224 | `RUN_RECORD` 47, `ENC_LOCALE` 30, `OUTPUT_KEY` 24, `TIMEOUT_PATH` 21, `HINT` 17, `HISTORY_RECORD` 14, `CHECK_TRUE` 12, `FEEDBACK_TAIL` 9, `SEARCH_IN_PROMPT` 7, `OUTPUT_LIMIT` 5, `REMOVE_COMMENTS` 5, `EDIT_REPLACE_DEFAULT` 3, `PROPOSAL_ROOT_CAUSE` 3, `REPRO_ERROR_LINE` 3, `XADD_EXACT` 3, `ALIAS_SPLIT` 2, `ENSURE_PROMPT` 2, `ENSURE_RESULT` 2, `GRADE_DETAIL` 2, `RECURSION_SHORT` 2, `REPRO_EMPTY_FEEDBACK` 2, `STALE_TEST_RESULT` 2, `BACKEND_DEFAULT` 1, `CLEANUP` 1, `LOG_TAIL` 1, `PYTEST_ARGS` 1, `RESULT_OVERWRITE` 1, `TIMEZONE` 1, `VERIFY_ALL` 1 |
-| 일부러 검사 안 함 (문구) | 104 | `MSG` 49, `PROMPT_TEXT` 20, `ERROR_DETAIL_TEXT` 16, `CLI_OUTPUT` 6, `GIT_IDENTITY` 4, `STOP_REASON_TEXT` 4, `SUMMARY_DUP` 4, `NOTE_TEXT` 1 |
+| 판정 | 개수 | 그중 테스트 추가 후 잡힘 | 이유 코드 (개수, 괄호는 추가 후 잡힘) |
+|---|---|---|---|
+| 동등 | 239 | 0 | `STATE_KEY_DEFAULT` 53, `ENC_UPPER` 21, `COUNT_DEFAULT` 15, `LIB_DEFAULT` 15, `SEVERITY_VALIDATED` 15, `ENSURE_STORAGE` 14, `FINGERPRINT_STABLE` 14, `ENV_LAYOUT` 12, `ENSURE_NONE` 11, `EDIT_DEFAULT` 8, `RECURSION_SLACK` 7, `DEAD_INIT` 6, `GUARD_NONE_INPUT` 6, `TEST_SEAM` 6, `LINENO_ALWAYS` 5, `READ_FILTER` 5, `CHECK_FALSE` 4, `COPY_IGNORE` 4, `SPLIT_EQ` 4, `TMP_NAME` 4, `GIT_DASHDASH` 3, `JSON_INDENT` 3, `TAIL_ON_PASSED` 3, `ACTORS_FIRST` 1 |
+| 남긴 공백 | 223 | 68 | `RUN_RECORD` 47 (47), `ENC_LOCALE` 30, `OUTPUT_KEY` 24, `TIMEOUT_PATH` 20 (20), `HINT` 17, `HISTORY_RECORD` 14, `CHECK_TRUE` 12, `FEEDBACK_TAIL` 9, `SEARCH_IN_PROMPT` 7, `OUTPUT_LIMIT` 5, `REMOVE_COMMENTS` 5, `EDIT_REPLACE_DEFAULT` 3, `PROPOSAL_ROOT_CAUSE` 3, `REPRO_ERROR_LINE` 3, `XADD_EXACT` 3, `ALIAS_SPLIT` 2, `ENSURE_PROMPT` 2, `ENSURE_RESULT` 2, `GRADE_DETAIL` 2, `RECURSION_SHORT` 2, `REPRO_EMPTY_FEEDBACK` 2, `STALE_TEST_RESULT` 2, `BACKEND_DEFAULT` 1 (1), `CLEANUP` 1, `LOG_TAIL` 1, `PYTEST_ARGS` 1, `RESULT_OVERWRITE` 1, `TIMEZONE` 1, `VERIFY_ALL` 1 |
+| 일부러 검사 안 함 (문구) | 104 | 1 | `MSG` 49, `PROMPT_TEXT` 20, `ERROR_DETAIL_TEXT` 16, `CLI_OUTPUT` 6, `GIT_IDENTITY` 4, `STOP_REASON_TEXT` 4, `SUMMARY_DUP` 4 (1), `NOTE_TEXT` 1 |
 <!-- guards-linux:end -->
 
 ### 읽는 법
@@ -231,8 +233,6 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 
 - **`RESULT_OVERWRITE` (store)**: 결과 없이 상태를 바꾸면 원래는 기존 결과를 두는데, `result is not None` 조건을 무력화하면 `null`로 덮어쓴다.
   결과가 있는 장애를 결과 없이 다시 전이한 뒤 결과를 확인하는 테스트가 없다.
-- **`TIMEOUT_PATH` (agent·채점기, 21개)**: 샌드박스가 시간 초과로 끝나면 결과에 `summary`·`failed`·`output_tail` 키가 없다.
-  이 경로를 지나는 테스트가 없어서, `.get` 기본값이 바뀌면 시간 초과 때 예외(`None[-n:]`, `None` 순회)가 나는 것을 못 잡는다.
 - **`STALE_TEST_RESULT`**: 수정안 적용이 실패했을 때 `test_result`를 비우지 않으면 앞 시도의 테스트 결과가 승인자에게 보인다.
 - **`PROPOSAL_ROOT_CAUSE`**: 결과의 원인을 수정안이 아니라 원인 분석에서 가져와도 통과한다 (두 값이 같은 테스트만 있다).
 - **`SEARCH_IN_PROMPT`**: 검색 결과를 프롬프트에 넣는 부분이 통째로 '(없음)'이 되어도 통과한다.
@@ -246,12 +246,26 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 - 인코딩 지정 제거(`ENC_LOCALE` 30개)
 - 직전 수정안의 `ensure_ascii`(`ENSURE_PROMPT`)
 - API·툴·이력 키 이름(`OUTPUT_KEY`, `HISTORY_RECORD`). 소비하는 쪽이 생기는 Day 12에 정한다.
-- 단계 기록 세부(`RUN_RECORD` 47개). Day 11 비용 측정 전에 막는다.
 - `check=True`(`CHECK_TRUE`)
 - 수정안 힌트 세부(`HINT`)
 - 숨긴 테스트 주석 범위(`REMOVE_COMMENTS`)
 
-이번에는 테스트를 추가하지 않았다. 추가하면 2차 표가 다시 '테스트 추가 전 값'이 된다. 막을 때는 서버에서 해당 변형을 다시 돌려 기록한다.
+### Day 11 측정 전에 막은 공백 (2차 뒤 테스트 추가 → 서버에서 해당 변형만 다시 돌림)
+
+Day 11 비용·지연 측정이 쓰는 단계 기록(`RUN_RECORD`)과 샌드박스 시간 초과 경로(`TIMEOUT_PATH`)를 테스트로 막았다.
+- `test_step_records_are_exact`, `test_repro_record_keeps_reason_and_code_within_limits`: 시계를 고정해 단계 기록 전체를 대조한다.
+- `test_repro_timeout_is_fed_back_and_retried`, `test_test_timeout_is_fed_back_as_failure_log`,
+  `test_grade_handles_sandbox_timeout_and_defaults_to_no_sandbox`: 시간 초과 경로를 지난다.
+
+이 이유 코드들과 같은 경로의 기본값 코드(`COUNT_DEFAULT`, `STATE_KEY_DEFAULT`, `FEEDBACK_TAIL`, `SUMMARY_DUP`)에 해당하는
+152개를 서버에서 다시 돌렸다(guards-linux.json `followup`). 결과는 69개가 잡혔고, `RUN_RECORD` 47개와 `TIMEOUT_PATH` 20개는 모두 잡혔다.
+이 결과로 판정 두 가지를 고쳤다.
+- 채점기 쪽 `_count` 기본값 2개는 '동등'으로 판정했는데 새 테스트에 잡혔다 (채점기의 `_count`는 agent 쪽과 달리 None을 받지 못한다.
+  독립 검토도 지적했던 것). → 시간 초과 경로 공백으로 고침.
+- '테스트가 빠졌음' 분기의 출력 꼬리 3개는 시간 초과 경로로 넣었는데 살아남았다. 그 분기는 통과(passed) 결과에서만 지나고,
+  통과 결과에는 출력 꼬리가 항상 있다 → 동등으로 고침.
+위 판정 표의 '그중 테스트 추가 후 잡힘'이 이 재실행 결과이고, '동등' 판정이 잡히면 문서 대조 테스트가 실패한다.
+표의 생존·점수는 여전히 테스트 추가 전 값이다.
 
 ### 동등하다고 판단한 것
 

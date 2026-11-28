@@ -304,3 +304,23 @@ def test_expected_test_count_is_cached_per_root(svc, tmp_path, monkeypatch):
 def test_verify_only_requested_scenarios(svc):
     # 살아남음(뮤테이션): `ids or 전체`를 `ids and 전체`로 바꿔도 통과했다 (요청과 무관하게 전체를 돎)
     assert set(incidents.verify(["01"], root=svc)) == {"01"}
+
+
+def test_grade_handles_sandbox_timeout_and_defaults_to_no_sandbox(svc, tmp_path, monkeypatch):
+    # 살아남음(뮤테이션 2차): 시간 초과 결과에는 summary·failed·output_tail이 없는데, 그 경로를 지나는 테스트가 없어서
+    # 기본값을 바꿔 채점이 예외로 죽어도(None[-1500:], None 순회) 통과했다. 샌드박스를 지정하지 않으면 'none'으로 넘기는지도 본다
+    # (Mac에는 bwrap이 없어 우연히 잡혔고 Linux에서는 살아남은 변형)
+    from secure_fin_agent.mcp_server import sandbox
+
+    ws = incidents.prepare("01", tmp_path / "ws", root=svc)
+    backends = []
+
+    def fake(target, backend="NOT PASSED", **kw):
+        backends.append(backend)
+        return {"status": "timeout", "timeout_s": 120, "sandbox": backend, "unsandboxed": backend == "none"}
+
+    monkeypatch.setattr(sandbox, "run_tests", fake)
+    out = incidents.grade("01", ws, root=svc)
+    assert backends == ["none"]
+    assert {k: out[k] for k in ("passed", "status", "tests_passed", "hidden_failed", "regressions", "detail")} == {
+        "passed": False, "status": "timeout", "tests_passed": 0, "hidden_failed": [], "regressions": [], "detail": ""}

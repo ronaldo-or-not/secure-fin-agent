@@ -112,6 +112,10 @@ def test_every_survivor_has_a_checkable_verdict():
     for name, s in survivors.items():
         first = next((rule for rule, f in mg.VERDICT_RULES.items() if f(s)), None)
         assert reasons[mutants[name]].get("rule") == first, (name, mutants[name], first)
+    # 테스트를 추가해 잡힌 변형은 동작이 다르다는 뜻이므로 '동등' 판정일 수 없다
+    killed = (GUARD_RUNS[VERDICTS["run"]].get("followup") or {}).get("rerun_killed", [])
+    wrong = [n for n in killed if reasons[mutants[n]]["verdict"] == "equivalent"]
+    assert not wrong, f"동등으로 판정했는데 테스트가 잡음 → 판정 수정: {wrong}"
 
 
 def test_verdict_rules():

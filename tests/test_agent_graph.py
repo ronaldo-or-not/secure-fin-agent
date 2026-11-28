@@ -377,3 +377,117 @@ def test_graph_runs_with_a_small_node_limit(ws, monkeypatch):
     out, _ = run(ws, {"analyze": [ANALYSIS], "repro": [WEAK_REPRO, GOOD_REPRO], "propose": [WRONG, WRONG2, FIX]})
     assert out["status"] == "fixed_candidate" and out["attempts"] == 3 and out["repro_attempts"] == 2   # 가장 긴 경로
     assert limits and limits[0] is not None and len(out["steps"]) < limits[0] <= 50
+
+
+# ── Day 11 측정 전: 단계 기록과 시간 초과 경로 (뮤테이션 2차의 RUN_RECORD·TIMEOUT_PATH 공백) ─────────
+
+@pytest.fixture
+def fixed_clock(monkeypatch):
+    # 노드마다 시작·기록에서 perf_counter를 한 번씩 부른다 → 모든 단계가 1.23456초 → 반올림 1.23 (자릿수·부호 변형을 구분)
+    import itertools
+    import types
+
+    from secure_fin_agent.agent import graph
+
+    clock = itertools.cycle([100.0, 101.23456])
+    monkeypatch.setattr(graph, "time", types.SimpleNamespace(perf_counter=lambda: next(clock)))
+
+
+class TimedLLM(ScriptedLLM):
+    """LLM 지연을 0이 아닌 값으로 (llm_seconds 기록을 None·누락과 구분)."""
+    def __call__(self, node, messages, schema):
+        import dataclasses
+        return dataclasses.replace(super().__call__(node, messages, schema), latency_s=0.5)
+
+
+def _base(node, **extra):
+    return {"node": node, "seconds": 1.23, "llm_calls": 0, "prompt_tokens": 0, "output_tokens": 0, **extra}
+
+
+def _llm(node, tokens=(10, 5), error=None, **extra):
+    return {"node": node, "seconds": 1.23, "llm_calls": 1, "prompt_tokens": tokens[0], "output_tokens": tokens[1],
+            **extra, "llm_seconds": 0.5, "parse_error": error}
+
+
+def test_step_records_are_exact(ws, fixed_clock):
+    # 살아남음(뮤테이션 2차): 단계 기록의 seconds·llm_seconds·skipped·reply·status·summary·error·키 이름을 바꿔도 통과했다.
+    # Day 11 비용·지연 측정이 이 기록을 쓴다 → 단계마다 기록 전체를 대조한다
+    huge = {"explanation": "너무 큼", "test_code": "def test_x():\n    assert False\n" + "#" * 30_000}
+    analysis = {**ANALYSIS, "files_to_read": ["fin_service/tax.py", "fin_service/nope.py"]}
+    llm = TimedLLM({"analyze": [analysis], "repro": [None, huge], "propose": [NOT_FOUND, FIX]})
+    out = run_agent(SYMPTOM, llm, tools(ws))
+    assert out["status"] == "unverified_candidate"
+    steps = out["steps"]
+    base = steps[0]["base_summary"]
+    apply_error = steps[6]["error"]
+    assert apply_error.startswith("edit0: find 문자열이 0번 나옴")
+    assert steps == [
+        _base("gather", code_hits=[], knowledge_hits=[], base_status="passed", base_summary=base),
+        _llm("analyze"),
+        _base("read", files=["fin_service/tax.py"], skipped=["fin_service/nope.py: 파일 없음: 'fin_service/nope.py'"]),
+        _llm("repro", tokens=(0, 0), error="JSON 오류: 가짜", valid=False),      # 빈 재현 코드: LLM 호출은 기록
+        _llm("repro", valid=False),                                             # 쓰기 실패: LLM 호출은 기록
+        _llm("propose"),
+        _base("apply", ok=False, error=apply_error),
+        _llm("propose"),
+        _base("apply", ok=True),
+        _base("test", status="passed", summary=out["test_result"]["summary"],
+              passed_count=incidents._count(base, "passed"), expected_count=incidents._count(base, "passed")),
+    ]
+    assert out["totals"] == {"llm_calls": 5, "prompt_tokens": 40, "output_tokens": 20,
+                             "seconds": sum(s["seconds"] for s in steps)}
+
+
+def test_repro_record_keeps_reason_and_code_within_limits(ws, fixed_clock):
+    # 살아남음(뮤테이션 2차): 재현 기록의 status·reason·test_code와 자르는 길이(500·3000자), 반복 중단 때의 기록을 바꿔도 통과했다
+    broken = {"explanation": "assert가 아닌 실패",
+              "test_code": "".join(f"def test_e{i}():\n    raise ValueError('z' * 250)\n\n" for i in range(3))}
+    long_good = {**GOOD_REPRO, "test_code": GOOD_REPRO["test_code"] + "\n# " + "x" * 3500 + "\n"}
+    llm = TimedLLM({"analyze": [ANALYSIS], "repro": [broken, long_good], "propose": [WRONG, WRONG]})
+    out = run_agent(SYMPTOM, llm, tools(ws))
+    assert out["status"] == "failed" and "반복" in out["stop_reason"]
+    first, second = [s for s in out["steps"] if s["node"] == "repro"]
+    assert len(first["reason"]) == 500 and first["reason"].startswith("테스트가 기대값 검사(assert)가 아닌 이유로 실패함")
+    second_prompt = [m for n, m in llm.calls if n == "repro"][1][1]["content"]
+    assert first["reason"] in second_prompt
+    assert first == _llm("repro", valid=False, status="failed", reason=first["reason"], test_code=broken["test_code"])
+    assert second == _llm("repro", valid=True, status="failed", reason="", test_code=long_good["test_code"][:3000])
+    assert out["steps"][-1] == _base("apply", ok=False)        # 반복으로 멈춘 단계도 기록된다
+
+
+class TimeoutTools(AgentTools):
+    """지정한 순번의 run_tests를 샌드박스 시간 초과 결과로 바꾼다 (결과 모양은 sandbox.run_tests와 같게)."""
+    def __init__(self, ws, timeout_on: set[str]):
+        super().__init__(ws, sandbox_backend="none", allow_unsandboxed=True)
+        self.timeout_on, self.seen = timeout_on, []
+
+    def run_tests(self, selectors=None):
+        kind = "repro" if selectors == [REPRO_PATH] else "tests"
+        self.seen.append(kind)
+        key = f"{kind}{self.seen.count(kind)}"
+        if key in self.timeout_on:
+            return {"status": "timeout", "timeout_s": 120, "sandbox": "none", "unsandboxed": True}
+        return super().run_tests(selectors)
+
+
+def test_repro_timeout_is_fed_back_and_retried(ws):
+    # 살아남음(뮤테이션 2차): 시간 초과 결과에는 summary·failed·output_tail이 없다. 그 경로를 지나는 테스트가 없어서
+    # 기본값을 바꿔 시간 초과 때 예외가 나도(_tail(None)) 통과했다
+    llm = ScriptedLLM({"analyze": [ANALYSIS], "repro": [GOOD_REPRO, GOOD_REPRO], "propose": [FIX]})
+    out = run_agent(SYMPTOM, llm, TimeoutTools(ws, {"repro1"}))
+    assert out["status"] == "fixed_candidate" and out["repro_attempts"] == 2
+    first = next(s for s in out["steps"] if s["node"] == "repro")
+    assert (first["valid"], first["status"], first["reason"]) == (False, "timeout", "테스트가 실행되지 못함 (timeout):\n")
+    second = [m for n, m in llm.calls if n == "repro"][1][1]["content"]
+    assert "## 직전 재현 테스트의 문제\n테스트가 실행되지 못함 (timeout):\n" in second
+
+
+def test_test_timeout_is_fed_back_as_failure_log(ws):
+    fix2 = {**FIX, "edits": [{**FIX["edits"][0], "replace": 'VAT_RATE = Decimal("0.1")'}]}   # 같은 수정안 반복 중단을 피함
+    llm = ScriptedLLM({"analyze": [ANALYSIS], "repro": [GOOD_REPRO], "propose": [FIX, fix2]})
+    out = run_agent(SYMPTOM, llm, TimeoutTools(ws, {"tests2"}))      # tests1 = 배포 상태 확인, tests2 = 첫 수정 후
+    assert out["status"] == "fixed_candidate" and out["attempts"] == 2
+    tests = [s for s in out["steps"] if s["node"] == "test"]
+    assert (tests[0]["status"], tests[0]["summary"]) == ("timeout", None)
+    second = [m for n, m in llm.calls if n == "propose"][1][1]["content"]
+    assert "실패 내용:\n\n실패: []\n\n" in second            # 요약·실패 목록·출력 꼬리가 없을 때의 실패 로그

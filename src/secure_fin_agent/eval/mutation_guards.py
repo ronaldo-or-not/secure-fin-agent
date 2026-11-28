@@ -197,25 +197,29 @@ def collect(fresh: bool = False, run: str = "mac-before") -> dict:
     return result
 
 
-def followup(still_survived: list[str]) -> dict:
+def followup(rerun: list[str], run: str = "mac-before") -> dict:
     """전체 실행 뒤 테스트를 추가하고 일부 변형만 다시 돌린 결과를 기록한다 (기준 표는 그대로 둔다).
 
-    다시 돌려 잡힌 변형은 mutmut 결과에서 '생존 → 잡힘'으로 바뀐 것으로 찾는다. 다시 돌렸는데도 살아남은 변형은
-    결과가 바뀌지 않아 구분할 수 없으므로 이름을 직접 넘긴다. mutants/ 안의 테스트 사본이 저장소와 같아야 한다
+    rerun은 다시 돌린 변형 이름 전부다. 지금 mutmut 결과에서 잡힘/생존을 읽어 나눈다 (다시 돌리지 않은 변형은
+    결과가 기준과 같아 구분할 수 없으므로 이름을 직접 받는다). mutants/ 안의 테스트 사본이 저장소와 같아야 한다
     (다른 테스트로 돌린 결과를 기록하지 않도록)."""
-    base = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+    path = RUNS[run][0]
+    base = json.loads(path.read_text(encoding="utf-8"))
     for f in TESTS + COPIED_HELPERS:
         copy = PROJECT_ROOT / "mutants" / f
         if not copy.exists() or _sha256(copy) != _sha256(PROJECT_ROOT / f):
             raise SystemExit(f"mutants/{f}가 저장소 파일과 다름 → 복사한 뒤 해당 변형을 다시 돌릴 것")
     now = _statuses()
-    killed = sorted(n for n, s in base["survivors"].items() if now.get(n) == "killed")
-    unknown = [n for n in still_survived if n not in base["survivors"] or now.get(n) != "survived"]
-    if unknown:
-        raise SystemExit(f"기준 생존 변형이 아니거나 지금 생존이 아님: {unknown}")
-    base["followup"] = {"rerun_killed": killed, "rerun_survived": sorted(still_survived),
+    bad = [n for n in rerun if n not in base["survivors"] or now.get(n) not in ("killed", "survived")]
+    if bad:
+        raise SystemExit(f"기준 생존 변형이 아니거나 지금 잡힘/생존이 아님: {bad}")
+    surprise = sorted(n for n in base["survivors"] if n not in rerun and now.get(n) == "killed")
+    if surprise:
+        raise SystemExit(f"다시 돌린 목록에 없는데 잡힘으로 바뀜 (목록 누락?): {surprise}")
+    base["followup"] = {"rerun_killed": sorted(n for n in rerun if now[n] == "killed"),
+                        "rerun_survived": sorted(n for n in rerun if now[n] == "survived"),
                         "tests_sha256": {f: _sha256(PROJECT_ROOT / f) for f in TESTS + COPIED_HELPERS}}
-    RESULT_FILE.write_text(json.dumps(base, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(base, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return base["followup"]
 
 
@@ -251,8 +255,9 @@ def render_markdown(result: dict) -> str:
               "| 분류 | 개수 |", "|---|---|", *(f"| {c} | {cats.get(c, 0)} |" for c in CATEGORIES)]
     if fu := result.get("followup"):
         k, sv = len(fu["rerun_killed"]), len(fu["rerun_survived"])
+        fname = RUNS[result.get("run", "mac-before")][0].name
         lines += ["", (f"전체 실행 뒤 테스트를 추가하고 생존 변형 {k + sv}개를 골라 다시 돌림: 잡힘 {k}, 여전히 생존 {sv} "
-                       "(목록: guards.json `followup`). 위 표는 추가 전 값이다.")]
+                       f"(목록: {fname} `followup`). 위 표는 추가 전 값이다.")]
     if VERDICT_FILE.exists():
         import yaml
         v = yaml.safe_load(VERDICT_FILE.read_text(encoding="utf-8"))
@@ -262,12 +267,16 @@ def render_markdown(result: dict) -> str:
             for code, n in codes.items():
                 by_verdict[v["reasons"][code]["verdict"]] += n
             names = {"equivalent": "동등", "gap": "남긴 공백", "untested": "일부러 검사 안 함 (문구)"}
+            killed = set((result.get("followup") or {}).get("rerun_killed", []))
+            later = Counter(v["mutants"][n] for n in killed)
             lines += ["", f"생존 변형마다의 판정 (eval/mutation/verdicts.yaml, {sum(codes.values())}개)", "",
-                      "| 판정 | 개수 | 이유 코드 (개수) |", "|---|---|---|"]
+                      "| 판정 | 개수 | 그중 테스트 추가 후 잡힘 | 이유 코드 (개수, 괄호는 추가 후 잡힘) |", "|---|---|---|---|"]
             for verdict in VERDICTS:
-                detail = ", ".join(f"`{c}` {n}" for c, n in sorted(codes.items(), key=lambda x: (-x[1], x[0]))
+                detail = ", ".join(f"`{c}` {n}" + (f" ({later[c]})" if later[c] else "")
+                                   for c, n in sorted(codes.items(), key=lambda x: (-x[1], x[0]))
                                    if v["reasons"][c]["verdict"] == verdict)
-                lines.append(f"| {names[verdict]} | {by_verdict[verdict]} | {detail} |")
+                k_v = sum(n for c, n in later.items() if v["reasons"][c]["verdict"] == verdict)
+                lines.append(f"| {names[verdict]} | {by_verdict[verdict]} | {k_v} | {detail} |")
     return "\n".join(lines)
 
 
@@ -285,8 +294,10 @@ def report() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "followup":
-        followup(sys.argv[2:])
+    if sys.argv[1] == "followup":   # followup [--run X] 이름목록파일
+        run = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv else "mac-before"
+        names = Path(sys.argv[-1]).read_text(encoding="utf-8").split()
+        print(followup(names, run=run) | {"tests_sha256": "..."})
     else:
         run = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv else "mac-before"
         {"collect": lambda: collect(fresh="--fresh" in sys.argv, run=run), "report": report}[sys.argv[1]]()
