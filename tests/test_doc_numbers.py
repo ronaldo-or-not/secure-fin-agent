@@ -148,3 +148,60 @@ def test_agent_eval_doc_table_matches_runs():
     text = ae.DOC.read_text(encoding="utf-8")
     table = text[text.index(ae.BEGIN) + len(ae.BEGIN):text.index(ae.END)].strip()
     assert table == ae.render_markdown(ae.load_runs()), "표를 손으로 고쳤거나 결과가 바뀜 → agent_eval report"
+
+
+def test_agent_eval_interpretation_claims_match_results():
+    # docs/agent-eval.md '해석'의 문장을 결과 파일로 다시 확인한다 (손으로 옮긴 숫자·사실이 틀리지 않게)
+    from secure_fin_agent.eval import agent_eval as ae
+    from secure_fin_agent.eval import baseline as bl
+
+    runs = [r for r in ae.load_runs() if r["complete"]]
+    if not runs:
+        pytest.skip("Agent 평가 결과 없음")
+    by = {(r["condition"], r["run"]): {x["id"]: x for x in r["rows"]} for r in runs}
+    s1 = {c: next(r["summary"] for r in runs if r["condition"] == c and r["run"] == 1) for c in ae.CONDITIONS}
+    a, b0 = s1["agent"], s1["llm_only"]
+    b1 = s1["rag"]
+    for base, claims in ((b0, (4.5, 1.8, 9.5)), (b1, (4.5, 1.6, 10.8))):   # "약 X배": 소수 첫째 자리 반올림이 문서와 같아야 한다
+        ratios = (a["llm_calls"] / base["llm_calls"], a["prompt_tokens"] / base["prompt_tokens"],
+                  a["output_tokens"] / base["output_tokens"])
+        assert tuple(float(f"{r:.1f}") for r in ratios) == claims, ratios
+    for c in ae.CONDITIONS:   # 회차 간 수정 결과가 같다
+        fixes = {tuple(sorted(i for i, x in by[(c, n)].items() if x["fix_ok"])) for n in (1, 2, 3)}
+        assert len(fixes) == 1, c
+    agent = [by[("agent", n)] for n in (1, 2, 3)]
+    assert sorted(i for i, x in agent[0].items() if x["cause_ok"] and not x["fix_ok"]) == ["04", "05", "07", "08", "10", "11"]
+    assert all(rows["10"]["failed_edits_grade"]["passed"] for rows in agent)           # 진단값: 버린 수정이 맞았다
+    assert all(sorted(i for i, x in rows.items() if x.get("apply_only_failed")) == ["05", "11"] for rows in agent)
+    assert {x["agent_status"] for x in (rows["04"] for rows in agent)} == {"failed", "unverified_candidate"}
+    cand = [(sum(x["agent_status"] == "unverified_candidate" for x in rows.values()),
+             sum(x["agent_status"] == "unverified_candidate" and not x["fix_ok"] for x in rows.values())) for rows in agent]
+    assert {u for u, _ in cand} == {4, 5} and {f for _, f in cand} == {2, 3}
+    assert all([i for i, x in rows.items() if x["agent_status"] == "fixed_candidate"] == ["01"] and rows["01"]["fix_ok"]
+               for rows in agent)
+    assert [sum(x["agent_status"] in ae.CANDIDATES and not x["fix_ok"] for x in rows.values()) for rows in agent] == [2, 3, 2]
+    assert all(sorted(i for i, x in rows.items() if x["fix_ok"]) == ["01", "03", "06"] for rows in agent)
+    assert all(rows[i]["attempts"] == 1 for rows in agent for i in ("01", "03", "06"))         # 성공은 모두 첫 수정안
+    assert all(rows[i]["agent_status"] == "unverified_candidate" and rows[i]["fix_ok"] for rows in agent for i in ("03", "06"))
+    for rows in agent:   # 09 후보는 docstring 한 줄만 바꿨다
+        changed = [ln for ln in rows["09"]["result"]["diff"].splitlines()
+                   if ln[:1] in "+-" and not ln.startswith(("+++", "---")) and "test_repro" not in ln]
+        assert len(changed) == 2 and all('"""' in ln for ln in changed), changed
+    log1 = [x for row in agent[0].values() for x in row["llm_log"]]
+    cut = [x for x in log1 if x["done_reason"] == "length"]
+    assert [x["node"] for x in cut] == ["repro"] * 3
+    assert (sum(x["output_tokens"] for x in cut), sum(x["output_tokens"] for x in log1),
+            sum(x["output_tokens"] for x in log1 if x["node"] == "repro")) == (12288, 30966, 21742)
+    # 채점 v2: 기준선 답이 Day 7 v1과 글자까지 같고, 바뀐 행은 원인 판정 4개뿐
+    v1 = {r["mode"]: {x["id"]: x for x in r["rows"]} for r in bl.load_runs() if r["run"] == 1}
+    changed = []
+    for m in ("llm_only", "rag"):
+        for sid, old in v1[m].items():
+            assert all(by[(m, n)][sid]["raw"] == old["raw"] for n in (1, 2, 3)), (m, sid)   # 3회 모두 Day 7과 같은 답
+            new = by[(m, 1)][sid]
+            assert old["fix_ok"] == new["fix_ok"], (m, sid)
+            if old["cause_ok"] != new["cause_ok"]:
+                changed.append(f"{m} {sid}")
+    assert changed == ["llm_only 06", "rag 03", "rag 06", "rag 08"]
+    assert all(by[("rag", n)]["09"]["guards_removed"] == ["fin_service/transfer.py: self._check_limits"] for n in (1, 2, 3))
+    assert not any(x.get("guards_removed") for rows in agent for x in rows.values())
