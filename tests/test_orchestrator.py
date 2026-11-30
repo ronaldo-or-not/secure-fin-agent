@@ -133,36 +133,64 @@ def _to_awaiting_verification(store):
     return incident_id
 
 
-def test_full_happy_path(client, r):
-    incident_id = _to_awaiting_verification(IncidentStore(r))
-    for path, state, actor in (("verify", "awaiting_approval", "kim"), ("approve", "approved", "lee"),
-                               ("deploy", "deployed", "deployer")):
-        res = client.post(f"/incidents/{incident_id}/{path}", json={"actor": actor})
-        assert res.status_code == 200 and res.json()["state"] == state
+# Day 13: 사람의 결정은 메신저 버튼으로만 받는다 (REST /verify·/approve·/reject 삭제). 전이 규칙은 저장소로 직접 확인하고,
+# API 경로(버튼·배포 토큰)는 tests/test_agent_worker.py·tests/test_guardrails.py가 확인한다.
+
+def test_full_happy_path(r):
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    for target, actor in ((State.AWAITING_APPROVAL, "kim"), (State.APPROVED, "lee"), (State.DEPLOYED, "deployer")):
+        store.transition(incident_id, target, actor)
+        assert store.state(incident_id) == target
 
 
-@pytest.mark.parametrize("path", ["approve", "deploy"])
-def test_cannot_skip_verification(client, r, path):
-    incident_id = _to_awaiting_verification(IncidentStore(r))
-    res = client.post(f"/incidents/{incident_id}/{path}", json={"actor": "kim"})
-    assert res.status_code == 409  # 검증 없이 승인·반영 불가
+@pytest.mark.parametrize("target", [State.APPROVED, State.DEPLOYED])
+def test_cannot_skip_verification(r, target):
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    with pytest.raises(InvalidTransition):  # 검증 없이 승인·반영 불가
+        store.transition(incident_id, target, "kim")
 
 
-def test_cannot_deploy_without_approval(client, r):
-    incident_id = _to_awaiting_verification(IncidentStore(r))
-    client.post(f"/incidents/{incident_id}/verify", json={"actor": "kim"})
-    assert client.post(f"/incidents/{incident_id}/deploy", json={"actor": "deployer"}).status_code == 409
+def test_cannot_deploy_without_approval(r):
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    store.transition(incident_id, State.AWAITING_APPROVAL, "kim")
+    with pytest.raises(InvalidTransition):
+        store.transition(incident_id, State.DEPLOYED, "deployer")
 
 
-def test_rejected_is_final(client, r):
-    incident_id = _to_awaiting_verification(IncidentStore(r))
-    client.post(f"/incidents/{incident_id}/reject", json={"actor": "kim", "note": "원인 분석이 틀림"})
-    assert client.post(f"/incidents/{incident_id}/verify", json={"actor": "kim"}).status_code == 409
+def test_transition_of_unknown_incident_raises_keyerror(r):
+    # REST 경로 삭제(Day 13)로 이 경로를 부르던 테스트가 없어졌다 → 뮤테이션 대상(store.transition)을 직접 확인
+    with pytest.raises(KeyError):
+        IncidentStore(r).transition("0123456789ab", State.ANALYZING, "w1")
 
 
-def test_unknown_incident_404(client):
+def test_actors_lists_who_moved_to_a_state(r):
+    # '검증자 ≠ 승인자' 판정이 쓰는 store.actors (REST 테스트가 하던 확인을 저장소 수준으로)
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    store.transition(incident_id, State.AWAITING_APPROVAL, "kim")
+    assert store.actors(incident_id, State.AWAITING_APPROVAL) == {"kim"}
+    # 그 상태에서 남긴 메모의 주체도 포함된다 (to가 같으므로). 승인 거부 쪽으로 틀리는 보수적 동작이라 그대로 둔다
+    store.note(incident_id, "lee", "메모")
+    assert store.actors(incident_id, State.AWAITING_APPROVAL) == {"kim", "lee"}
+    assert store.actors(incident_id, State.APPROVED) == set()
+
+
+def test_rejected_is_final(r):
+    store = IncidentStore(r)
+    incident_id = _to_awaiting_verification(store)
+    store.transition(incident_id, State.REJECTED, "kim", "원인 분석이 틀림")
+    with pytest.raises(InvalidTransition):
+        store.transition(incident_id, State.AWAITING_APPROVAL, "kim")
+
+
+def test_unknown_incident_404(client, r):
     assert client.get("/incidents/0123456789ab").status_code == 404
-    assert client.post("/incidents/0123456789ab/verify", json={"actor": "kim"}).status_code == 404
+    with_buttons = TestClient(create_app(r, token=TOKEN, action_secret="s" * 40), headers=AUTH)   # 버튼 처리 켠 상태에서 404
+    assert with_buttons.post("/incidents/0123456789ab/action", json={"action": "verify", "actor_id": "a" * 26,
+                                                                      "actor_name": "kim", "token": "x"}).status_code == 404
 
 
 def test_transition_table_has_no_shortcut_to_deploy():
@@ -304,18 +332,18 @@ def test_api_refuses_to_start_without_token(r):
 
 def test_incident_id_format_is_validated(client):
     assert client.get("/incidents/abc:history").status_code == 422
-    assert client.post("/incidents/abc:history/verify", json={"actor": "kim"}).status_code == 422
+    assert client.get("/incidents/abc:history/audit").status_code == 422
 
 
 def test_details_size_limited(client):
     assert client.post("/incidents", json={**ALERT, "details": {"x": "a" * 9000}}).status_code == 422
 
 
-def test_verifier_cannot_approve(client, r):
+def test_rest_decision_endpoints_are_gone(client, r):
+    # Day 13: 본문의 actor를 믿던 경로. API 토큰 하나로 "kim" 검증 → "lee" 승인이 됐다 (검증자 ≠ 승인자 우회)
     incident_id = _to_awaiting_verification(IncidentStore(r))
-    client.post(f"/incidents/{incident_id}/verify", json={"actor": "kim"})
-    assert client.post(f"/incidents/{incident_id}/approve", json={"actor": "kim"}).status_code == 403
-    assert client.post(f"/incidents/{incident_id}/approve", json={"actor": "lee"}).status_code == 200
+    for path in ("verify", "approve", "reject"):
+        assert client.post(f"/incidents/{incident_id}/{path}", json={"actor": "kim"}).status_code in (404, 405)
 
 
 # ── 뮤테이션 테스트(Day 10 늦은 검토)에서 살아남은 변형을 잡는 테스트 ─────────

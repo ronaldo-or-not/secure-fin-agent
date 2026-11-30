@@ -1,0 +1,172 @@
+{
+  "kind": "click",
+  "incident_id": "6b2cae68f59f",
+  "steps": [
+    {
+      "who": "verifier1",
+      "action": "verify",
+      "state_before": "awaiting_verification",
+      "mattermost_status": 200,
+      "response": {
+        "status": "OK",
+        "trigger_id": "aeypeeg46pym9dr3rcrb6yk7he"
+      },
+      "state_after": "awaiting_approval",
+      "action_ids": [
+        "verify",
+        "reject"
+      ],
+      "client_sees_integration": false,
+      "client_sees_token": false
+    },
+    {
+      "who": "verifier1",
+      "action": "approve",
+      "state_before": "awaiting_approval",
+      "mattermost_status": 200,
+      "response": {
+        "status": "OK",
+        "trigger_id": "pxo5q4zu8i8r8rk6x81o8xtihr"
+      },
+      "state_after": "awaiting_approval",
+      "action_ids": [
+        "approve",
+        "reject"
+      ],
+      "client_sees_integration": false,
+      "client_sees_token": false
+    },
+    {
+      "who": "approver1",
+      "action": "approve",
+      "state_before": "awaiting_approval",
+      "mattermost_status": 200,
+      "response": {
+        "status": "OK",
+        "trigger_id": "4q4hhcjjm7nkfdozkwrpw8d1do"
+      },
+      "state_after": "approved",
+      "action_ids": [
+        "approve",
+        "reject"
+      ],
+      "client_sees_integration": false,
+      "client_sees_token": false
+    }
+  ],
+  "final_state": "approved",
+  "final_message": "#### [장애 6b2cae68f59f] critical · fin-service POST /notifications\n> [개인정보 점검 klpzgz] 알림 메시지에 14자리 계좌번호가 가려지지 않음 (1번째 탐지)\n담당: 결제플랫폼팀 · 같은 알림 0회 더\n\n:warning: **근거 약함**: 유효한 재현 테스트 없이 기존 테스트만 통과한 수정안\n\n**원인**: `fin_service/alerts.py` · `_scrub`\n직전 수정안에서 `fin_service/alerts.py` 의 `_scrub` 함수 내 `if isinstance(value, dict):` 블록의 인덴테이션이 깨졌습니다. 원본 코드는 `return {str(k): v if k in SYSTEM_KEYS and isinstance(v, str) else _scrub(v) for k, v in value.items()}` 라는 한 줄로 되어 있었으나, 수정안에서 이를 여러 줄로 나누거나 불완전한 인덴테이션을 적용하여 문법 오류를 발생시켰습니다. 따라서 `SYSTEM_KEYS` 를 추가하는 로직 없이 원본의 단일 행 코드로 복원해야 합니다.\n**테스트**: 192 passed in 0.77s · 재현 테스트 없음 · 수정 시도 2회\n**근거**: 코드 fin_service/main.py::_account_digits, fin_service/logging_utils.py::mask_text, fin_service/alerts.py::scrub, fin_service/transfer.py::LimitExceeded, fin_service/logging_utils.py::mask_account, fin_service/alerts.py::_scrub · 문서 RB-04-personal-data-exposure#1, architecture-overview#2, RB-04-personal-data-exposure#4, RB-05-change-control#2\n```diff\n\n```",
+  "final_props": {
+    "attachments": [
+      {
+        "id": 0,
+        "fallback": "",
+        "color": "",
+        "pretext": "",
+        "author_name": "",
+        "author_link": "",
+        "author_icon": "",
+        "title": "",
+        "title_link": "",
+        "text": ":white_check_mark: 검증 완료 (verifier1) → 2단계: 책임자 승인 (검증자와 다른 사람)\n:white_check_mark: 승인 (approver1) → 반영은 별도 배포 단계",
+        "fields": null,
+        "image_url": "",
+        "thumb_url": "",
+        "footer": "",
+        "footer_icon": "",
+        "ts": null
+      }
+    ],
+    "from_bot": "true"
+  },
+  "agent_result": {
+    "agent_status": "unverified_candidate",
+    "weak_evidence": true,
+    "stop_reason": null,
+    "root_cause": {
+      "file": "fin_service/alerts.py",
+      "function": "_scrub"
+    },
+    "explanation": "직전 수정안에서 `fin_service/alerts.py` 의 `_scrub` 함수 내 `if isinstance(value, dict):` 블록의 인덴테이션이 깨졌습니다. 원본 코드는 `return {str(k): v if k in SYSTEM_KEYS and isinstance(v, str) else _scrub(v) for k, v in value.items()}` 라는 한 줄로 되어 있었으나, 수정안에서 이를 여러 줄로 나누거나 불완전한 인덴테이션을 적용하여 문법 오류를 발생시켰습니다. 따라서 `SYSTEM_KEYS` 를 추가하는 로직 없이 원본의 단일 행 코드로 복원해야 합니다.",
+    "diff": "",
+    "diff_truncated": false,
+    "test_result": {
+      "status": "passed",
+      "summary": "192 passed in 0.77s",
+      "failed": [],
+      "sandbox": "bwrap"
+    },
+    "repro_valid": false,
+    "attempts": 2,
+    "evidence": {
+      "code": [
+        "fin_service/main.py::_account_digits",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/alerts.py::scrub",
+        "fin_service/transfer.py::LimitExceeded",
+        "fin_service/logging_utils.py::mask_account",
+        "fin_service/alerts.py::_scrub"
+      ],
+      "knowledge": [
+        "RB-04-personal-data-exposure#1",
+        "architecture-overview#2",
+        "RB-04-personal-data-exposure#4",
+        "RB-05-change-control#2"
+      ]
+    },
+    "totals": {
+      "llm_calls": 5,
+      "prompt_tokens": 20541,
+      "output_tokens": 1405,
+      "seconds": 23.12
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-30T06:35:09.895659+00:00",
+      "from": null,
+      "to": "received",
+      "actor": "intake",
+      "note": ""
+    },
+    {
+      "at": "2026-11-30T06:35:21.265048+00:00",
+      "from": "received",
+      "to": "analyzing",
+      "actor": "worker-1",
+      "note": "시도 1"
+    },
+    {
+      "at": "2026-11-30T06:36:07.107600+00:00",
+      "from": "analyzing",
+      "to": "awaiting_verification",
+      "actor": "worker-1",
+      "note": "분석 완료"
+    },
+    {
+      "at": "2026-11-30T06:36:07.254866+00:00",
+      "from": "awaiting_verification",
+      "to": "awaiting_verification",
+      "actor": "runner",
+      "note": "결과 알림 보냄"
+    },
+    {
+      "at": "2026-11-30T06:36:09.187863+00:00",
+      "from": "awaiting_verification",
+      "to": "awaiting_approval",
+      "actor": "mattermost:x56f1u7k5bbfuy6156dfid14dr",
+      "note": "메신저 버튼 (verifier1)"
+    },
+    {
+      "at": "2026-11-30T06:36:11.402676+00:00",
+      "from": "awaiting_approval",
+      "to": "approved",
+      "actor": "mattermost:57mnq4afebrcmjffkf8odzu88a",
+      "note": "메신저 버튼 (approver1)"
+    }
+  ],
+  "provenance": {
+    "git_commit": "d02add1eef1d4975dd327a86f08c02c2e4408442",
+    "dirty": false
+  }
+}

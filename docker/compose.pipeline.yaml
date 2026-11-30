@@ -129,7 +129,7 @@ services:
     build:
       context: ..
       dockerfile: docker/orchestrator.Dockerfile
-    image: sfa-orchestrator:day12
+    image: sfa-orchestrator:day13
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
@@ -138,6 +138,12 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       API_TOKEN: ${API_TOKEN:?.env.pipeline 필요 (make pipeline-secrets)}
       ACTION_SECRET: ${ACTION_SECRET:?.env.pipeline 필요 (make pipeline-secrets)}   # 메신저 버튼 토큰 확인
+      # Day 13: 반영은 배포 토큰을 가진 별도 주체만 (n8n·실행기에는 주지 않음), 감사 로그 봉인 키와 앵커(Redis 밖)
+      DEPLOY_TOKEN: ${DEPLOY_TOKEN:?.env.pipeline 필요 (make pipeline-secrets)}
+      AUDIT_SECRET: ${AUDIT_SECRET:?.env.pipeline 필요 (make pipeline-secrets)}
+      AUDIT_ANCHOR: /var/lib/sfa-audit/anchor.jsonl
+    volumes:
+      - audit_anchor:/var/lib/sfa-audit   # 이름 있는 볼륨 (서버 폴더 아님). read_only 컨테이너에서 여기만 쓴다
     networks: [internal]
 
   proxy:
@@ -194,3 +200,4 @@ volumes:
   mm_plugins:
   n8n_data:
   redis_data:
+  audit_anchor:

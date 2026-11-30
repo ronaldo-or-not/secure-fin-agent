@@ -19,6 +19,11 @@ worker.py·store.py·states.py는 뮤테이션 결과(eval/mutation/guards-linux
 주의: LLM 호출 하나의 시간 제한(llm.ollama timeout 900초)이 회수 대기(15분)와 같다. 응답이 느려지면 한 건이 15분을 넘을 수 있고,
 워커가 둘 이상이면 처리 중인 장애를 다른 워커가 회수해 두 번 처리할 수 있다 → 워커를 늘리기 전에 하트비트가 필요하다 (예정).
 
+Day 13 가드레일
+- 툴 호출 정책 계층: ollama_runner가 AgentTools 대신 GuardedTools(agent/policy.py)를 쓴다. 거부한 호출은 결과의 policy_denied로
+- 수정안 검사: summarize가 최종 diff를 diff_check.warnings로 검사해 warnings로 남긴다 (승인 요청 메시지에 표시)
+- 감사 로그: 처리 시작 때 지금까지의 이력(접수·분석 중)을 봉인한다. 처리 뒤 이력은 실행기가 run_once 뒤에 봉인한다 (runner.py)
+
 작업 공간: 실제 운영이라면 배포된 커밋을 체크아웃한다. 이 저장소의 시연에서는 장애 알림의 details.scenario로
 '배포 상태' 작업 공간을 만든다 (PILOT 또는 장애 시나리오, 숨긴 테스트는 빠짐).
 """
@@ -29,6 +34,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from secure_fin_agent.orchestrator import diff_check
 from secure_fin_agent.orchestrator.states import State
 from secure_fin_agent.orchestrator.store import IncidentStore
 
@@ -75,13 +81,17 @@ def summarize(result: dict) -> dict:
         "repro_valid": result.get("repro_valid"),
         "attempts": result.get("attempts"),
         "evidence": {"code": gather.get("code_hits", []), "knowledge": gather.get("knowledge_hits", [])},
+        "warnings": diff_check.warnings(diff),                               # 잘리기 전 전체 diff로 검사
+        "policy_denied": result.get("policy_denied", []),
         "totals": result.get("totals", {}),
     }
 
 
 def make_processor(store: IncidentStore, name: str, prepare: WorkspaceFactory, run: AgentRunner,
-                   max_attempts: int = 3) -> Callable[[dict], dict]:
+                   max_attempts: int = 3, seal: Callable[[str], object] | None = None) -> Callable[[dict], dict]:
     def process(incident: dict) -> dict:
+        if seal is not None:
+            seal(incident["id"])
         try:
             with tempfile.TemporaryDirectory(prefix="sfa-incident-") as tmp:
                 ws = prepare(incident, Path(tmp))
@@ -118,11 +128,13 @@ def ollama_runner(host: str, retrieval: str = "vector") -> AgentRunner:
     def run(symptom: str, ws: Path, max_attempts: int) -> dict:
         from secure_fin_agent.agent.graph import run_agent
         from secure_fin_agent.agent.llm import ollama
+        from secure_fin_agent.agent.policy import GuardedTools
         from secure_fin_agent.agent.run import build_search
-        from secure_fin_agent.agent.tools import AgentTools
 
         index, _ = build_search(ws, retrieval)
-        return run_agent(symptom, ollama(host), AgentTools(ws, search=index, sandbox_backend="bwrap"),
-                         max_attempts=max_attempts)
+        tools = GuardedTools(ws, search=index, sandbox_backend="bwrap")
+        result = run_agent(symptom, ollama(host), tools, max_attempts=max_attempts)
+        result["policy_denied"] = [d.as_dict() for d in tools.decisions if not d.allowed]
+        return result
 
     return run

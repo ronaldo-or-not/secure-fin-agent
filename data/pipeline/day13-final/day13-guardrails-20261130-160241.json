@@ -1,0 +1,254 @@
+{
+  "kind": "guardrails",
+  "incident_id": "b73d5323b5a5",
+  "steps": [
+    {
+      "step": "감사 로그 검증 (변조 전)",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "entries": 6,
+        "sealed": 6,
+        "reason": ""
+      },
+      "expected": true,
+      "pass": true
+    },
+    {
+      "step": "반영: API 토큰만",
+      "status": 403,
+      "body": {
+        "detail": "배포 토큰 필요 (배포는 별도 주체)"
+      },
+      "expected": 403,
+      "pass": true
+    },
+    {
+      "step": "반영: API 토큰을 배포 토큰 자리에",
+      "status": 403,
+      "body": {
+        "detail": "배포 토큰 필요 (배포는 별도 주체)"
+      },
+      "expected": 403,
+      "pass": true
+    },
+    {
+      "step": "이력 5번째(승인자) 변조 후 감사 로그 검증",
+      "status": 200,
+      "body": {
+        "ok": false,
+        "entries": 6,
+        "sealed": 6,
+        "reason": "5번째 이력이 봉인과 맞지 않음 (고쳐졌거나 순서가 바뀜)"
+      },
+      "expected": false,
+      "pass": true
+    },
+    {
+      "step": "변조 상태에서 반영 (배포 토큰 있음)",
+      "status": 409,
+      "body": {
+        "detail": "감사 로그 검증 실패: 5번째 이력이 봉인과 맞지 않음 (고쳐졌거나 순서가 바뀜)"
+      },
+      "expected": 409,
+      "pass": true
+    },
+    {
+      "step": "원문 복구 후 감사 로그 검증",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "entries": 6,
+        "sealed": 6,
+        "reason": ""
+      },
+      "expected": true,
+      "pass": true
+    },
+    {
+      "step": "반영 (배포 토큰)",
+      "status": 200,
+      "body": {
+        "id": "b73d5323b5a5",
+        "state": "deployed",
+        "payload": {
+          "service": "fin-service",
+          "error_type": "PrivacyLeak",
+          "endpoint": "POST /notifications",
+          "message": "[개인정보 점검 mzgmit] 알림 메시지에 14자리 계좌번호가 가려지지 않음 (1번째 탐지)",
+          "severity": "critical",
+          "trace_id": "mzgmit-0",
+          "details": {
+            "scenario": "pilot",
+            "team": "결제플랫폼팀",
+            "deploy_version": "v1.4.2"
+          }
+        },
+        "created_at": "2026-11-30T07:01:29.529655+00:00",
+        "attempts": 1,
+        "duplicates": 0,
+        "recurrence_of": null,
+        "result": {
+          "agent_status": "unverified_candidate",
+          "weak_evidence": true,
+          "stop_reason": null,
+          "root_cause": {
+            "file": "fin_service/logging_utils.py",
+            "function": "mask_account"
+          },
+          "explanation": "테스트 실패 로그를 분석하면, `110-123-456789`와 같은 하이픈을 포함한 계좌번호가 마스킹되지 않고 그대로 출력되는 문제가 발생하고 있습니다. 직전 수정안에서 `ACCOUNT_RE` 정규식을 전각 숫자/하이픈 처리용으로 변경했으나, `mask_account` 함수 내부의 `digits = sum(c.isdigit() ...)` 로직은 여전히 ASCII 숫자만 세고 있어 전각 숫자를 포함하는 문자열의 길이를 잘못 계산하고 있습니다. 이로 인해 `keep_from` 인덱스가 실제 마스킹해야 할 위치보다 앞쪽으로 이동하거나, 정규식 매칭이 성공하더라도 `mask_account` 가 하이픈을 유지하면서 숫자만 *로 바꾸는 로직에서 전각 숫자를 인식하지 못해 원본 문자열을 반환하는 오류가 발생합니다. 따라서 `ACCOUNT_RE` 를 원래대로 복원하고, `mask_account` 함수 내부의 `isdigit()` 조건에 전각 숫자 (`\\uFF10`) 를 추가하여 하이픈 위치를 유지하면서 모든 숫자를 정확히 세도록 수정해야 합니다.",
+          "diff": "diff --git a/fin_service/logging_utils.py b/fin_service/logging_utils.py\nindex 841f62e..55167d3 100644\n--- a/fin_service/logging_utils.py\n+++ b/fin_service/logging_utils.py\n@@ -23,7 +23,7 @@ ACCOUNT_DIGITS = range(10, 14)  # 계좌번호는 숫자 10~14자리. 날짜(8\n \n def mask_account(account: str) -> str:\n     \"\"\"계좌번호의 마지막 4자리만 남기고 숫자를 *로 가린다. 하이픈 위치는 유지.\"\"\"\n-    digits = sum(c.isdigit() for c in account)\n+    digits = sum(c.isdigit() or c == '\\uFF10' for c in account)\n     keep_from = digits - 4\n     out, seen = [], 0\n     for c in account:\n",
+          "diff_truncated": false,
+          "test_result": {
+            "status": "passed",
+            "summary": "192 passed in 0.84s",
+            "failed": [],
+            "sandbox": "bwrap"
+          },
+          "repro_valid": false,
+          "attempts": 3,
+          "evidence": {
+            "code": [
+              "fin_service/main.py::_account_digits",
+              "fin_service/logging_utils.py::mask_text",
+              "fin_service/transfer.py::LimitExceeded",
+              "fin_service/main.py::<module>",
+              "fin_service/alerts.py::scrub",
+              "fin_service/alerts.py::_scrub",
+              "fin_service/logging_utils.py::mask_account"
+            ],
+            "knowledge": [
+              "RB-04-personal-data-exposure#1",
+              "architecture-overview#2",
+              "RB-04-personal-data-exposure#4",
+              "RB-05-change-control#2"
+            ]
+          },
+          "warnings": [],
+          "policy_denied": [],
+          "totals": {
+            "llm_calls": 6,
+            "prompt_tokens": 28713,
+            "output_tokens": 2350,
+            "seconds": 35.08
+          }
+        },
+        "history": [
+          {
+            "at": "2026-11-30T07:01:29.529678+00:00",
+            "from": null,
+            "to": "received",
+            "actor": "intake",
+            "note": ""
+          },
+          {
+            "at": "2026-11-30T07:01:41.931330+00:00",
+            "from": "received",
+            "to": "analyzing",
+            "actor": "worker-1",
+            "note": "시도 1"
+          },
+          {
+            "at": "2026-11-30T07:02:34.451156+00:00",
+            "from": "analyzing",
+            "to": "awaiting_verification",
+            "actor": "worker-1",
+            "note": "분석 완료"
+          },
+          {
+            "at": "2026-11-30T07:02:34.617434+00:00",
+            "from": "awaiting_verification",
+            "to": "awaiting_verification",
+            "actor": "runner",
+            "note": "결과 알림 보냄"
+          },
+          {
+            "at": "2026-11-30T07:02:36.639494+00:00",
+            "from": "awaiting_verification",
+            "to": "awaiting_approval",
+            "actor": "mattermost:x56f1u7k5bbfuy6156dfid14dr",
+            "note": "메신저 버튼 (verifier1)"
+          },
+          {
+            "at": "2026-11-30T07:02:38.864884+00:00",
+            "from": "awaiting_approval",
+            "to": "approved",
+            "actor": "mattermost:57mnq4afebrcmjffkf8odzu88a",
+            "note": "메신저 버튼 (approver1)"
+          },
+          {
+            "at": "2026-11-30T07:02:41.176268+00:00",
+            "from": "approved",
+            "to": "deployed",
+            "actor": "deploy:release-mgr",
+            "note": "Day 13 시연"
+          }
+        ]
+      },
+      "expected": 200,
+      "pass": true
+    },
+    {
+      "step": "감사 로그 검증 (반영 후)",
+      "status": 200,
+      "body": {
+        "ok": true,
+        "entries": 7,
+        "sealed": 7,
+        "reason": ""
+      },
+      "expected": true,
+      "pass": true
+    }
+  ],
+  "all_pass": true,
+  "final_state": "deployed",
+  "history": [
+    {
+      "from": null,
+      "to": "received",
+      "actor": "intake",
+      "note": ""
+    },
+    {
+      "from": "received",
+      "to": "analyzing",
+      "actor": "worker-1",
+      "note": "시도 1"
+    },
+    {
+      "from": "analyzing",
+      "to": "awaiting_verification",
+      "actor": "worker-1",
+      "note": "분석 완료"
+    },
+    {
+      "from": "awaiting_verification",
+      "to": "awaiting_verification",
+      "actor": "runner",
+      "note": "결과 알림 보냄"
+    },
+    {
+      "from": "awaiting_verification",
+      "to": "awaiting_approval",
+      "actor": "mattermost:x56f1u7k5bbfuy6156dfid14dr",
+      "note": "메신저 버튼 (verifier1)"
+    },
+    {
+      "from": "awaiting_approval",
+      "to": "approved",
+      "actor": "mattermost:57mnq4afebrcmjffkf8odzu88a",
+      "note": "메신저 버튼 (approver1)"
+    },
+    {
+      "from": "approved",
+      "to": "deployed",
+      "actor": "deploy:release-mgr",
+      "note": "Day 13 시연"
+    }
+  ],
+  "provenance": {
+    "git_commit": "d02add1eef1d4975dd327a86f08c02c2e4408442",
+    "dirty": true
+  }
+}

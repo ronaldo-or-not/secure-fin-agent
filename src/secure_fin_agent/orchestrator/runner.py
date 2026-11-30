@@ -6,6 +6,7 @@
 - REDIS_URL 대신 REDIS_PASSWORD + 프록시 포트(127.0.0.1:11530)
 - ACTION_SECRET: 버튼 토큰 발급 (action_token.py)
 - RESULT_WEBHOOK_TOKEN: n8n 결과 알림 웹훅의 헤더 인증
+- AUDIT_SECRET: 감사 로그 봉인 (audit.py, Day 13). 실행기는 앵커를 남기지 않는다 (앵커는 접수 API 볼륨)
 
 알림은 처리 함수 안에서 보내지 않는다: 처리 함수가 끝난 뒤에 워커가 상태를 바꾸므로, 그 전에 알리면 버튼을 누를 때 아직 '분석 중'이다.
 워커가 run_once()를 마치고 돌려준 장애 id의 상태를 읽어서 알린다.
@@ -95,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from secure_fin_agent.config import PROJECT_ROOT, load_settings
     from secure_fin_agent.orchestrator.agent_processor import demo_workspace, make_processor, ollama_runner
+    from secure_fin_agent.orchestrator.audit import AuditLog
     from secure_fin_agent.orchestrator.worker import Worker
 
     p = argparse.ArgumentParser()
@@ -105,24 +107,32 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    env = dict(line.split("=", 1) for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines() if "=" in line)
+    # 필요한 키만 남긴다 (배포 토큰 등은 메모리에 두지 않음). 단 같은 파일·같은 OS 사용자라 파일 자체는 읽을 수 있다 (한계, Day 13)
+    wanted = ("REDIS_PASSWORD", "ACTION_SECRET", "RESULT_WEBHOOK_TOKEN", "AUDIT_SECRET")
+    env = {k: v for k, v in (line.split("=", 1) for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines()
+                             if "=" in line) if k in wanted}
     client = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")),
                          password=env["REDIS_PASSWORD"], decode_responses=True)
     store = IncidentStore(client)
     secret = env["ACTION_SECRET"]
     send = webhook_sender(args.webhook, env["RESULT_WEBHOOK_TOKEN"])
+    audit = AuditLog(client, env["AUDIT_SECRET"])
     for incident_id in pending_notifications(store):   # 시작할 때 못 보낸 알림부터
-        log.info("다시 알림 %s: %s", incident_id, notify(store, incident_id, send, secret))
+        log.info("다시 알림 %s: %s, 감사 %s", incident_id, notify(store, incident_id, send, secret),
+                 audit.seal(incident_id).as_dict())
     if args.resend:
         return 0
 
-    processor = make_processor(store, args.name, demo_workspace, ollama_runner(load_settings()["llm"]["host"]))
+    processor = make_processor(store, args.name, demo_workspace, ollama_runner(load_settings()["llm"]["host"]),
+                               seal=audit.seal)
     worker = Worker(store, args.name, processor)
     while True:
         incident_id = worker.run_once(block_ms=5000)
         if incident_id:
-            log.info("처리 %s → %s, 알림 %s", incident_id, store.state(incident_id),
-                     notify(store, incident_id, send, secret))
+            audit.seal(incident_id)                    # 워커가 남긴 이력(검증 대기·실패)
+            sent = notify(store, incident_id, send, secret)
+            log.info("처리 %s → %s, 알림 %s, 감사 %s", incident_id, store.state(incident_id), sent,
+                     audit.seal(incident_id).as_dict())
             if args.once:
                 return 0
 

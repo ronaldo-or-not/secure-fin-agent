@@ -136,6 +136,21 @@ def test_button_secret_is_required_by_the_api():
     assert "ACTION_SECRET:?" in SERVICES["api"]["environment"]["ACTION_SECRET"]
 
 
+def test_deploy_and_audit_secrets_go_only_to_the_api():
+    # Day 13: 배포 토큰은 반영 주체(접수 API)에만. n8n이 가지면 버튼 흐름에서 반영까지 할 수 있다
+    env = SERVICES["api"]["environment"]
+    assert "DEPLOY_TOKEN:?" in env["DEPLOY_TOKEN"] and "AUDIT_SECRET:?" in env["AUDIT_SECRET"]
+    assert env["AUDIT_ANCHOR"].startswith("/var/lib/sfa-audit/") and "audit_anchor:/var/lib/sfa-audit" in SERVICES["api"]["volumes"]
+    for name, svc in SERVICES.items():
+        if name != "api":
+            assert "DEPLOY_TOKEN" not in str(svc.get("environment", "")), name
+    runner = (PROJECT_ROOT / "src" / "secure_fin_agent" / "orchestrator" / "runner.py").read_text(encoding="utf-8")
+    # 실행기(Agent)는 필요한 키만 메모리에 남긴다. 같은 파일이라 파일 자체는 같은 OS 사용자가 읽을 수 있다 (문서의 한계)
+    assert 'env["AUDIT_SECRET"]' in runner and "DEPLOY_TOKEN" not in runner and "if k in wanted" in runner
+    secrets = (PROJECT_ROOT / "scripts" / "pipeline_secrets.sh").read_text(encoding="utf-8")
+    assert "gen DEPLOY_TOKEN 32" in secrets and "gen AUDIT_SECRET 32" in secrets
+
+
 def test_server_result_folders_survive_sync():
     # Day 10(data/eval)과 Day 12(data/pipeline): sync-server의 --delete가 서버에서 만든 기록을 지웠다
     make = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")

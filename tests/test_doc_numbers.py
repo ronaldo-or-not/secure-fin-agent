@@ -277,3 +277,46 @@ def test_day12_after_review_recheck_matches_records():
     assert click["final_state"] == "approved" and len(set(actors)) == 2 and all(a.startswith("mattermost:") for a in actors)
     week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
     assert "동시 20개 22, 순차 1" in week2
+
+
+def test_day12_committed_recheck_matches_records():
+    base = PROJECT_ROOT / "data" / "pipeline" / "committed"
+    summary = json.loads(max(base.glob("day12-summary-*.json")).read_text(encoding="utf-8"))   # 마지막 집계 = 4회 전체
+    assert summary["provenance"] == {"git_commit": "d02add1eef1d4975dd327a86f08c02c2e4408442", "dirty": False}
+    runs = sorted((r["concurrency"], r["n8n_forwarded"], r["incidents"], r["agent_calls"]) for r in summary["runs"])
+    assert runs == [(1, 1, 1, 1)] * 3 + [(20, 21, 1, 1)]
+    finals = sorted(s for r in summary["runs"] for s in r["final_states"])
+    assert finals == ["approved", "failed", "failed", "failed"]
+    (click,) = [json.loads(f.read_text(encoding="utf-8")) for f in base.glob("day12-click-*.json")]
+    assert click["agent_result"]["agent_status"] == "unverified_candidate" and not click["provenance"]["dirty"]
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "같은 알림 100번 × 4회(순차 3, 동시 20개 1) 모두 장애 1건·Agent 호출 1번, n8n이 넘긴 수는 순차 1·동시 21" in week2
+    assert "4건 중 3건은 Agent가 수정안을 못 찾아" in week2
+
+
+def test_day13_server_guardrails_match_records():
+    (g,) = [json.loads(f.read_text(encoding="utf-8"))
+            for f in (PROJECT_ROOT / "data" / "pipeline" / "day13").glob("day13-guardrails-*.json")]
+    assert g["all_pass"] and g["final_state"] == "deployed" and len(g["steps"]) == 8
+    assert [s["status"] for s in g["steps"]] == [200, 403, 403, 200, 409, 200, 200, 200]
+    assert g["steps"][-1]["body"]["entries"] == g["steps"][-1]["body"]["sealed"] == 7
+    assert [h["actor"].split(":")[0] for h in g["history"] if h["to"] in ("awaiting_approval", "approved", "deployed")] == [
+        "mattermost", "mattermost", "deploy"]
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "승인된 장애 1건으로 8단계를 확인했고" in week2 and "반영 후 이력 7개 모두 봉인" in week2
+    assert "서버 실행은 모두 커밋 전 코드다 (기록의 `dirty: true`)" in week2 and g["provenance"]["dirty"]
+
+
+def test_day13_final_server_run_matches_records():
+    base = PROJECT_ROOT / "data" / "pipeline" / "day13-final"
+    (g,) = [json.loads(f.read_text(encoding="utf-8")) for f in base.glob("day13-guardrails-*.json")]
+    assert g["all_pass"] and [s["status"] for s in g["steps"]] == [200, 403, 403, 200, 409, 200, 200, 200]
+    summary = json.loads(max(base.glob("day12-summary-*.json")).read_text(encoding="utf-8"))
+    runs = sorted((r["concurrency"], r["incidents"], r["agent_calls"]) for r in summary["runs"])
+    assert runs == [(1, 1, 1)] + [(20, 1, 1)] * 5
+    causes = sorted(json.loads(f.read_text(encoding="utf-8"))["agent_result"]["root_cause"]["function"]
+                    for d in ("day13", "day13-final") for f in (PROJECT_ROOT / "data" / "pipeline" / d).glob("day12-click-*.json"))
+    assert causes == ["_scrub", "mask_account"]
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "같은 폴더의 알림 기록 6회(동시 20개 5회, 순차 1회)는 모두 장애 1건·Agent 호출 1번이다" in week2
+    assert "원인(`_scrub`, `mask_account`)이 틀렸는데" in week2

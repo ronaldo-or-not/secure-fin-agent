@@ -1,0 +1,93 @@
+{
+  "kind": "summary",
+  "runs": [
+    {
+      "file": "day12-alerts-20261130-155220.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 20,
+      "api_created": 1,
+      "api_duplicate": 19,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-155303.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 20,
+      "api_created": 1,
+      "api_duplicate": 19,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-155406.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 21,
+      "api_created": 1,
+      "api_duplicate": 20,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-155454.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 21,
+      "api_created": 1,
+      "api_duplicate": 20,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-160028.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 20,
+      "api_created": 1,
+      "api_duplicate": 19,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-160141.json",
+      "count": 100,
+      "concurrency": 1,
+      "n8n_forwarded": 1,
+      "api_created": 1,
+      "api_duplicate": 0,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "deployed"
+      ],
+      "unauthenticated_status": 403
+    }
+  ],
+  "provenance": {
+    "git_commit": "d02add1eef1d4975dd327a86f08c02c2e4408442",
+    "dirty": true
+  }
+}

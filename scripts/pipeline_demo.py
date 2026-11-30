@@ -66,10 +66,10 @@ def provenance() -> dict:
                                                                        "scripts", "docker"))}
 
 
-def save(kind: str, record: dict) -> Path:
+def save(kind: str, record: dict, day: str = "day12") -> Path:
     record["provenance"] = provenance()
     OUT.mkdir(parents=True, exist_ok=True)
-    path = OUT / f"day12-{kind}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    path = OUT / f"{day}-{kind}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
 
@@ -234,6 +234,70 @@ def redeploy(target: str) -> None:
     print("기록:", save(f"redeploy-{target}", record).relative_to(ROOT))
 
 
+# 접수 API는 호스트 포트가 없다 → 컨테이너 안에서 부른다. 토큰은 컨테이너 환경 변수에서 읽는다 (명령줄에 비밀값 없음)
+API_IN_CONTAINER = """
+import json, os, sys, urllib.request, urllib.error
+method, path, mode = sys.argv[1:4]
+h = {"Authorization": "Bearer " + os.environ["API_TOKEN"], "Content-Type": "application/json"}
+if mode == "deploy":
+    h["X-Deploy-Token"] = os.environ["DEPLOY_TOKEN"]
+elif mode == "api-as-deploy":
+    h["X-Deploy-Token"] = os.environ["API_TOKEN"]
+body = json.dumps({"actor": "release-mgr", "note": "Day 13 시연"}).encode() if method == "POST" else None
+req = urllib.request.Request("http://127.0.0.1:8000" + path, data=body, method=method, headers=h)
+try:
+    with urllib.request.urlopen(req) as r:
+        print(json.dumps({"status": r.status, "body": json.loads(r.read())}))
+except urllib.error.HTTPError as e:
+    print(json.dumps({"status": e.code, "body": json.loads(e.read() or b"null")}))
+"""
+
+
+def api_call(method: str, path: str, mode: str = "api") -> dict:
+    import subprocess
+    out = subprocess.run(["docker", "exec", "sfa-pipeline-api-1", "python", "-c", API_IN_CONTAINER, method, path, mode],
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
+def guardrails(incident_id: str) -> None:
+    """[Day 13] 승인된 장애로 서버에서 확인: 배포 토큰 없는 반영 거부, 감사 로그 변조 시 반영 거부, 복구 후 반영.
+
+    변조는 시연 장애의 이력 한 줄(승인 기록의 actor)을 바꿨다가 원문 그대로 되돌린다.
+    """
+    s = store()
+    assert s.state(incident_id).value == "approved", "승인된 장애로만 시연"
+    hkey = f"incident:{incident_id}:history"
+    steps = []
+
+    def step(name: str, res: dict, expect: int | bool) -> None:
+        got = res.get("status") if isinstance(expect, int) and not isinstance(expect, bool) else res["body"].get("ok")
+        steps.append({"step": name, "status": res.get("status"), "body": res["body"], "expected": expect, "pass": got == expect})
+        print(name, res.get("status"), json.dumps(res["body"], ensure_ascii=False)[:160])
+
+    step("감사 로그 검증 (변조 전)", api_call("GET", f"/incidents/{incident_id}/audit"), True)
+    step("반영: API 토큰만", api_call("POST", f"/incidents/{incident_id}/deploy", "api"), 403)
+    step("반영: API 토큰을 배포 토큰 자리에", api_call("POST", f"/incidents/{incident_id}/deploy", "api-as-deploy"), 403)
+    idx = next(i for i, h in enumerate(s.r.lrange(hkey, 0, -1)) if json.loads(h).get("to") == "approved")
+    original = s.r.lindex(hkey, idx)
+    forged = json.loads(original)
+    forged["actor"] = "mattermost:" + "z" * 26
+    s.r.lset(hkey, idx, json.dumps(forged, ensure_ascii=False))
+    try:
+        step(f"이력 {idx}번째(승인자) 변조 후 감사 로그 검증", api_call("GET", f"/incidents/{incident_id}/audit"), False)
+        step("변조 상태에서 반영 (배포 토큰 있음)", api_call("POST", f"/incidents/{incident_id}/deploy", "deploy"), 409)
+    finally:
+        s.r.lset(hkey, idx, original)
+    step("원문 복구 후 감사 로그 검증", api_call("GET", f"/incidents/{incident_id}/audit"), True)
+    step("반영 (배포 토큰)", api_call("POST", f"/incidents/{incident_id}/deploy", "deploy"), 200)
+    step("감사 로그 검증 (반영 후)", api_call("GET", f"/incidents/{incident_id}/audit"), True)
+    final = s.get(incident_id)
+    record = {"kind": "guardrails", "incident_id": incident_id, "steps": steps, "all_pass": all(x["pass"] for x in steps),
+              "final_state": final["state"], "history": [{k: h.get(k) for k in ("from", "to", "actor", "note")}
+                                                         for h in final["history"]]}
+    print("기록:", save("guardrails", record, day="day13").relative_to(ROOT), "all_pass", record["all_pass"])
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -248,6 +312,8 @@ def main() -> None:
     st.add_argument("paths", nargs="+")
     rd = sub.add_parser("redeploy")
     rd.add_argument("target", choices=["n8n", "api"])
+    g = sub.add_parser("guardrails")
+    g.add_argument("incident_id")
     sh = sub.add_parser("show")
     sh.add_argument("incident_id")
     args = p.parse_args()
@@ -257,6 +323,8 @@ def main() -> None:
         settle(args.paths)
     elif args.cmd == "redeploy":
         redeploy(args.target)
+    elif args.cmd == "guardrails":
+        guardrails(args.incident_id)
     elif args.cmd == "show":
         show(args.incident_id)
     else:

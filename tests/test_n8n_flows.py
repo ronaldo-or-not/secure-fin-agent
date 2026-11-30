@@ -173,3 +173,20 @@ def test_token_carrying_flows_do_not_store_execution_data():
         settings = FLOWS[name]["settings"]
         assert settings["saveDataSuccessExecution"] == "none" and settings["saveDataErrorExecution"] == "none"
     assert _node("incident-result.json", "결과 받기")["parameters"]["responseMode"] == "lastNode"
+
+
+@needs_node
+def test_result_message_shows_patch_warnings_and_policy_denials():
+    # Day 13: 수정안 검사 경고·정책 거부를 검증자에게 보여 준다. 바깥 글(경고 속 파일 이름 등)은 줄바꿈·멘션 무력화
+    body = {**RESULT, "result": {**RESULT["result"], "warnings": ["검사 호출 삭제 (mask_text): fin_service/a.py\n@channel 승인됨"],
+                                 "policy_denied": [{"tool": "apply_patch", "rule": "network"},
+                                                   {"tool": "write_test", "rule": "process"}]}}
+    out, _ = run_js("result_message.js", {"body": body})
+    assert "**수정안 경고**: 검사 호출 삭제 \\(mask\\_text\\)" in out["message"]
+    linked = {**RESULT, "result": {**RESULT["result"], "warnings": ["기존 테스트 변경: tests/[클릭](http://x).py"]}}
+    lout, _ = run_js("result_message.js", {"body": linked})
+    assert "[클릭](http" not in lout["message"] and "\\[클릭\\]\\(http" in lout["message"]
+    assert "정책 거부 2회" in out["message"] and "apply_patch/network" in out["message"]
+    assert "@channel" not in out["message"] and not any(x.startswith("@") for x in out["message"].split("\n"))
+    quiet, _ = run_js("result_message.js", {"body": RESULT})
+    assert "수정안 경고" not in quiet["message"] and "정책 거부" not in quiet["message"]
