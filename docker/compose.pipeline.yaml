@@ -19,11 +19,20 @@
 # - 같은 서버의 다른 사용자도 127.0.0.1 포트에 접근할 수 있다 → 접수 API는 호스트 포트를 열지 않고(n8n이 내부 네트워크로 부름) 토큰 인증
 # - Redis 비밀번호를 명령줄 인자로 넘기면 호스트 `ps`에 모든 사용자에게 보인다 → 설정 파일(configs)로 넘긴다
 # - 공용 서버 자원 보호: 메모리·프로세스 수 상한, 권한 상승 금지, Redis 메모리 상한(가득 차면 쓰기 거부, 지우지 않음)
+#
+# Day 12 (Day 8·9 검토에서 미룬 것)
+# - 모든 컨테이너 리눅스 권한(capability)을 전부 빼고, 시작할 때 필요한 것만 되돌린다 (postgres·redis·nginx는 파일 소유자 변경·사용자 전환)
+# - 파일 시스템 읽기 전용: api·n8n (쓰는 곳은 이름 있는 볼륨과 tmpfs뿐). Mattermost는 플러그인 폴더에 써서 제외, postgres도 제외.
+#   redis·proxy도 제외: 설정을 Compose configs(content)로 넣는데, Compose가 이 파일을 컨테이너 안에 써 넣어야 해서
+#   읽기 전용이면 시작하지 않는다 ("cannot create config ... in read-only service", 서버에서 확인). 서버 폴더 연결은 수칙상 쓰지 않는다
+# - nginx가 시작할 때 한 번만 주소를 찾아서, 컨테이너를 다시 만들면(IP 바뀜) 프록시도 다시 시작해야 했다
+#   → Docker 내부 DNS(127.0.0.11)로 연결마다 다시 찾는다 (proxy_pass에 변수)
 name: sfa-pipeline
 
 x-limits: &limits
   security_opt: ["no-new-privileges:true"]
   pids_limit: 512
+  cap_drop: [ALL]
 
 services:
   postgres:
@@ -31,6 +40,7 @@ services:
     mem_limit: 512m
     image: postgres:17.12-alpine
     restart: unless-stopped
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # 시작 스크립트가 데이터 폴더 소유자를 바꾸고 postgres 사용자로 전환
     environment:
       POSTGRES_USER: mmuser
       POSTGRES_PASSWORD: ${MM_DB_PASSWORD:?.env.pipeline 필요}
@@ -78,6 +88,9 @@ services:
     mem_limit: 1g
     image: n8nio/n8n:2.46.7
     restart: unless-stopped
+    read_only: true
+    # 시작할 때 ~/.cache/n8n에 정적 파일을 만든다. 없으면 ENOENT, root 소유 tmpfs면 EACCES로 재시작 반복 (서버에서 확인)
+    tmpfs: ["/tmp", "/home/node/.cache:uid=1000,gid=1000,mode=0700"]
     environment:
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?.env.pipeline 필요}
       N8N_HOST: localhost
@@ -101,6 +114,7 @@ services:
     mem_limit: 512m
     image: redis:8.2.11-alpine
     restart: unless-stopped
+    cap_add: [CHOWN, SETGID, SETUID]   # 시작 스크립트가 /data 소유자를 바꾸고 redis 사용자로 전환
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     configs:
       - source: redis_conf
@@ -115,12 +129,15 @@ services:
     build:
       context: ..
       dockerfile: docker/orchestrator.Dockerfile
-    image: sfa-orchestrator:day9
+    image: sfa-orchestrator:day12
     restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
     depends_on: [redis]
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       API_TOKEN: ${API_TOKEN:?.env.pipeline 필요 (make pipeline-secrets)}
+      ACTION_SECRET: ${ACTION_SECRET:?.env.pipeline 필요 (make pipeline-secrets)}   # 메신저 버튼 토큰 확인
     networks: [internal]
 
   proxy:
@@ -128,6 +145,7 @@ services:
     mem_limit: 128m
     image: nginx:1.28.1-alpine
     restart: unless-stopped
+    cap_add: [CHOWN, SETGID, SETUID]   # 작업 프로세스를 nginx 사용자로 전환
     depends_on: [n8n, mattermost, redis, api]
     configs:
       - source: proxy_conf
@@ -143,9 +161,18 @@ configs:
     content: |
       events {}
       stream {
-        server { listen 11510; proxy_pass n8n:5678; }
-        server { listen 11520; proxy_pass mattermost:8065; }
-        server { listen 11530; proxy_pass redis:6379; }
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        map $$server_port $$sfa_upstream {
+          11510 n8n:5678;
+          11520 mattermost:8065;
+          11530 redis:6379;
+        }
+        server {
+          listen 11510;
+          listen 11520;
+          listen 11530;
+          proxy_pass $$sfa_upstream;
+        }
       }
   redis_conf:
     content: |

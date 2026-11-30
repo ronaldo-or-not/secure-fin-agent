@@ -50,12 +50,14 @@ sync-server: check-server
 	  --exclude /mutants --exclude .env --exclude .env.pipeline --exclude .server.mk --exclude .venv --exclude __pycache__ --exclude .pytest_cache \
 	  --exclude 'data/raw/*' --exclude 'data/outbox/*' --exclude 'data/inbox/*' --exclude 'data/index/embeddings' \
 	  --exclude 'data/processed/*' --exclude 'data/index/*' --exclude 'data/transfer/*' --exclude 'models/*' \
-	  --filter 'protect data/eval/**' \
+	  --filter 'protect data/eval/**' --filter 'protect data/pipeline/**' \
 	  ./ $(SERVER):~/secure-fin-agent/
-# protect: 서버에서 만든 측정 결과는 Mac에 없어도 지우지 않는다 (Day 10: --delete가 첫 PILOT 실행 기록을 지움)
+# protect: 서버에서 만든 측정 결과는 Mac에 없어도 지우지 않는다 (Day 10: --delete가 첫 PILOT 실행 기록을 지움,
+# Day 12: 같은 일이 data/pipeline 시연 기록에 반복됨 → tests/test_pipeline_config.py가 서버 결과 폴더마다 보호를 확인)
 
 fetch-results: check-server  ## [Mac] 서버의 측정 결과(data/eval)를 가져온다 (지우지 않음)
 	rsync -az -e "ssh -p $(SERVER_PORT)" $(SERVER):~/secure-fin-agent/data/eval/ ./data/eval/
+	rsync -az -e "ssh -p $(SERVER_PORT)" $(SERVER):~/secure-fin-agent/data/pipeline/ ./data/pipeline/
 
 fin-run:          ## 장애 대상 서비스 실행 (http://localhost:8100/docs)
 	uv run uvicorn fin_service.main:app --app-dir services/fin_service --port 8100

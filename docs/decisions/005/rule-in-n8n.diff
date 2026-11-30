@@ -1,0 +1,50 @@
+diff --git a/n8n/code/intake_filter.js b/n8n/code/intake_filter.js
+index 3d5c937..4e30c9c 100644
+--- a/n8n/code/intake_filter.js
++++ b/n8n/code/intake_filter.js
+@@ -1,7 +1,9 @@
+ // 접수 흐름: 심각도 필터 + 중복 제거(같은 알림 1분 안에 1회). 운영자가 n8n 화면에서 바꾸는 규칙이다.
+ // 심각도를 중복 키에 넣는다: 같은 장애가 더 높은 심각도로 다시 오면 접수 API가 심각도를 올릴 수 있게 통과시킨다.
+ const WINDOW_MS = 60 * 1000;
+-const ACCEPT = ['critical', 'high', 'medium']; // low·warning은 Agent에 보내지 않는다
++// 주말(한국 시간 토·일)에는 critical만 접수한다 (라우팅 규칙 변경 비교, ADR-005)
++const kstDay = new Date(Date.now() + 9 * 3600 * 1000).getUTCDay();
++const ACCEPT = kstDay === 0 || kstDay === 6 ? ['critical'] : ['critical', 'high', 'medium'];
+ const body = $input.first().json.body || {};
+ const severity = String(body.severity || 'high');
+ if (!ACCEPT.includes(severity)) {
+diff --git a/tests/test_n8n_flows.py b/tests/test_n8n_flows.py
+index 3dc9a12..64e5496 100644
+--- a/tests/test_n8n_flows.py
++++ b/tests/test_n8n_flows.py
+@@ -20,6 +20,7 @@ HARNESS = r"""
+ const fs = require('fs');
+ const req = JSON.parse(fs.readFileSync(0, 'utf8'));
+ const staticData = req.static || {};
++if (req.now) Date.now = () => req.now;
+ const $input = { first: () => ({ json: req.input }) };
+ const $getWorkflowStaticData = () => staticData;
+ const $ = (name) => ({ first: () => ({ json: req.nodes[name] }) });
+@@ -28,9 +29,9 @@ process.stdout.write(JSON.stringify({ out: out.map((i) => i.json), static: stati
+ """
+ 
+ 
+-def run_js(file, input=None, static=None, nodes=None):
++def run_js(file, input=None, static=None, nodes=None, now=None):
+     req = {"code": (PROJECT_ROOT / "n8n" / "code" / file).read_text(encoding="utf-8"), "input": input,
+-           "static": static or {}, "nodes": nodes or {}}
++           "static": static or {}, "nodes": nodes or {}, "now": now}
+     p = subprocess.run([NODE, "-e", HARNESS], input=json.dumps(req), capture_output=True, text=True, timeout=30, check=True)
+     res = json.loads(p.stdout)
+     return res["out"][0], res["static"]
+@@ -155,3 +156,10 @@ def test_action_response_moves_buttons_to_the_next_stage():
+     denied, _ = run_js("action_response.js", nodes=nodes)
+     assert denied == {"ephemeral_text": "처리 안 됨 (403): 검증한 사람은 승인할 수 없음"}
+ 
++
++@needs_node
++def test_weekend_accepts_only_critical():
++    sat, mon = 1798815600000, 1798988400000          # 2027-01-02(토)·2027-01-04(월) 한국 시간 0시
++    assert run_js("intake_filter.js", {"body": ALERT}, now=sat)[0]["forward"] is False
++    assert run_js("intake_filter.js", {"body": {**ALERT, "severity": "critical"}}, now=sat)[0]["forward"] is True
++    assert run_js("intake_filter.js", {"body": ALERT}, now=mon)[0]["forward"] is True

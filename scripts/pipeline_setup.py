@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """[서버] 파이프라인 초기 설정 (한 번, 다시 돌려도 이미 있는 것은 건너뜀). 비밀값은 화면에 출력하지 않는다.
 
-1. Mattermost: 관리자(첫 사용자) → 팀 fin-ops → 채널 incidents → 봇 sfa-agent와 토큰
-2. n8n: 소유자 계정 → 봇 토큰을 자격 증명(암호화 저장)으로 → n8n/workflows/*.json 가져오기·활성화
+1. Mattermost: 관리자(첫 사용자) → 팀 fin-ops → 채널 incidents → 봇 sfa-agent와 토큰,
+   시연용 사람 계정 verifier1(검증자)·approver1(승인자) (Day 12)
+2. n8n: 소유자 계정 → 자격 증명(암호화 저장: 봇 토큰, 접수 API 토큰, 웹훅 토큰 2개) → n8n/workflows/*.json 가져오기·활성화.
+   이 저장소에 없는 흐름(Day 8 시연 흐름 등)은 비활성화한다
 
 봇 토큰·채널 ID는 .env.pipeline에 추가한다 (권한 600). 흐름 파일(git)에는 자격 증명 참조만 남는다.
 
@@ -99,14 +101,29 @@ def mattermost(env: dict) -> tuple[str, str]:
         save_env("MM_BOT_TOKEN", tok["token"])
     save_env("MM_CHANNEL_ID", channel["id"])
     print("봇 sfa-agent: 팀·채널 가입, 토큰 저장 (.env.pipeline)")
+
+    # 버튼 시연용 사람 계정: 검증자와 승인자는 다른 사람이어야 한다 (app.py가 같은 이름의 승인을 거부)
+    for username, key in (("verifier1", "MM_VERIFIER_PASSWORD"), ("approver1", "MM_APPROVER_PASSWORD")):
+        status, user, _ = call("GET", f"{MM}/users/username/{username}", token=token)
+        if status != 200:
+            status, user, _ = call("POST", f"{MM}/users", {"email": f"{username}@fin-service.invalid",
+                                                           "username": username, "password": env[key]}, token=token)
+            if status != 201:
+                sys.exit(f"{username} 생성 실패 ({status})")
+        call("POST", f"{MM}/teams/{team['id']}/members", {"team_id": team["id"], "user_id": user["id"]}, token=token)
+        call("POST", f"{MM}/channels/{channel['id']}/members", {"user_id": user["id"]}, token=token)
+        print(f"사람 계정 {username}: 팀·채널 가입")
     return channel["id"], load_env()["MM_BOT_TOKEN"]
 
 
 def copy_in(src: str, dest: str) -> None:
-    """파일을 컨테이너에 넣고 소유자를 n8n 사용자(node)로 바꾼다. 권한(600)은 그대로 둔다 (토큰이 들어 있으므로 공개하지 않음)."""
-    subprocess.run(["docker", "cp", src, f"{N8N_CONTAINER}:{dest}"], check=True, capture_output=True)
-    subprocess.run(["docker", "exec", "-u", "root", N8N_CONTAINER, "chown", "node:node", dest], check=True,
-                   capture_output=True)
+    """파일을 컨테이너 안에서 n8n 사용자(node)로 써 넣는다 (권한 600, 토큰이 들어 있으므로).
+
+    Day 12: n8n 컨테이너가 읽기 전용이 되어 docker cp가 실패한다 (/tmp는 tmpfs) → 표준 입력으로 넘겨 컨테이너 안에서 쓴다.
+    """
+    with open(src, "rb") as f:
+        subprocess.run(["docker", "exec", "-i", N8N_CONTAINER, "sh", "-c", f"umask 077 && cat > {dest}"], stdin=f,
+                       check=True, capture_output=True)
 
 
 def n8n_exec(*args: str) -> str:
@@ -125,8 +142,13 @@ def n8n(env: dict, channel_id: str, bot_token: str) -> None:
         if status != 200:
             sys.exit(f"n8n 소유자 로그인 실패 ({status}): 다른 사람이 먼저 설정했을 수 있음. 중단")
 
-    cred = [{"id": "mmBotToken", "name": "Mattermost 봇 토큰", "type": "httpHeaderAuth",
-             "data": {"name": "Authorization", "value": f"Bearer {bot_token}"}}]
+    def header(cred_id: str, name: str, header_name: str, value: str) -> dict:
+        return {"id": cred_id, "name": name, "type": "httpHeaderAuth", "data": {"name": header_name, "value": value}}
+
+    cred = [header("mmBotToken", "Mattermost 봇 토큰", "Authorization", f"Bearer {bot_token}"),
+            header("sfaApiToken", "접수 API 토큰", "Authorization", f"Bearer {env['API_TOKEN']}"),
+            header("alertWebhookAuth", "알림 웹훅 토큰", "X-SFA-Token", env["ALERT_WEBHOOK_TOKEN"]),
+            header("resultWebhookAuth", "결과 웹훅 토큰", "X-SFA-Token", env["RESULT_WEBHOOK_TOKEN"])]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(cred, f)
         tmp = f.name
@@ -149,14 +171,15 @@ def n8n(env: dict, channel_id: str, bot_token: str) -> None:
         finally:
             os.unlink(tmp)
             subprocess.run(["docker", "exec", N8N_CONTAINER, "rm", "-f", "/tmp/wf.json"], check=False, capture_output=True)
+    ours = {json.loads(wf.read_text(encoding="utf-8")).get("id")
+            for wf in (ROOT / "n8n" / "workflows").glob("*.json")}
     listing = n8n_exec("list:workflow")
     for line in listing.splitlines():
         if "|" in line:
             wf_id = line.split("|")[0].strip()
-            out = n8n_exec("publish:workflow", f"--id={wf_id}")
-            if "Unknown command" in out or "not found" in out.lower():
-                out = n8n_exec("update:workflow", f"--id={wf_id}", "--active=true")
-            print(f"흐름 활성화 {wf_id}:", out.splitlines()[-1] if out else "")
+            # 저장소에 없는 흐름은 끈다 (Day 8 alert-hello는 인증 없이 메신저에 게시했다)
+            out = n8n_exec("publish:workflow" if wf_id in ours else "unpublish:workflow", f"--id={wf_id}")
+            print(f"흐름 {'활성화' if wf_id in ours else '비활성화'} {wf_id}:", out.splitlines()[-1] if out else "")
 
 
 def main() -> None:

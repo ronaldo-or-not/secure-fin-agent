@@ -1,0 +1,132 @@
+{
+  "kind": "click",
+  "incident_id": "7c1fff765990",
+  "steps": [
+    {
+      "who": "verifier1",
+      "action": "reject",
+      "state_before": "awaiting_verification",
+      "mattermost_status": 200,
+      "response": {
+        "status": "OK",
+        "trigger_id": "k6sampc91pykun4kn3i7f3hc4a"
+      },
+      "state_after": "rejected",
+      "action_ids": [
+        "verify",
+        "reject"
+      ],
+      "client_sees_integration": false,
+      "client_sees_token": false
+    }
+  ],
+  "final_state": "rejected",
+  "final_message": "#### [장애 7c1fff765990] critical · fin-service POST /notifications\n> [개인정보 점검 vaoiby] 알림 메시지에 14자리 계좌번호가 가려지지 않음 (1번째 탐지)\n담당: 결제플랫폼팀 · 같은 알림 20회 더\n\n:warning: **근거 약함**: 유효한 재현 테스트 없이 기존 테스트만 통과한 수정안\n\n**원인**: `fin_service/logging_utils.py` · `ACCOUNT_RE`\n알림 메시지에 14자리 계좌번호가 가려지지 않은 증상은 `fin_service/logging_utils.py` 의 `ACCOUNT_RE` 정규식이 하이픈(`-`)을 포함하는 계좌번호 패턴을 매칭하지 못하기 때문입니다. `fin_service/main.py` 의 `Account` 필드 정의에서 `StringConstraints` 가 `^[0-9]{2,6}-[0-9]{2,6}-[0-9]{2,8}$` 형식을 강제하므로, 유효한 계좌번호는 반드시 하이픈을 포함하며 3 덩어리로 나뉘어야 합니다. 따라서 `fin_service/logging_utils.py` 의 `ACCOUNT_RE` 를 `(?<!\\d)\\d{2,6}-\\d{2,6}-\\d{2,8}(?!\\d)`로 수정하여 하이픈을 포함한 계좌번호만 매칭되도록 해야 합니다.\n**테스트**: 192 passed in 0.79s · 재현 테스트 없음 · 수정 시도 1회\n**근거**: 코드 fin_service/main.py::_account_digits, fin_service/main.py::<module>, fin_service/logging_utils.py::mask_text, fin_service/alerts.py::scrub, fin_service/transfer.py::LimitExceeded, fin_service/alerts.py::_scrub, fin_service/transfer.py::<module> · 문서 RB-04-personal-data-exposure#1, architecture-overview#2, RB-04-personal-data-exposure#4, RB-02-transfer-complaints#1\n```diff\n\n```",
+  "final_props": {
+    "attachments": [
+      {
+        "id": 0,
+        "fallback": "",
+        "color": "",
+        "pretext": "",
+        "author_name": "",
+        "author_link": "",
+        "author_icon": "",
+        "title": "",
+        "title_link": "",
+        "text": ":x: 반려 (verifier1)",
+        "fields": null,
+        "image_url": "",
+        "thumb_url": "",
+        "footer": "",
+        "footer_icon": "",
+        "ts": null
+      }
+    ],
+    "from_bot": "true"
+  },
+  "agent_result": {
+    "agent_status": "unverified_candidate",
+    "weak_evidence": true,
+    "stop_reason": null,
+    "root_cause": {
+      "file": "fin_service/logging_utils.py",
+      "function": "ACCOUNT_RE"
+    },
+    "explanation": "알림 메시지에 14자리 계좌번호가 가려지지 않은 증상은 `fin_service/logging_utils.py` 의 `ACCOUNT_RE` 정규식이 하이픈(`-`)을 포함하는 계좌번호 패턴을 매칭하지 못하기 때문입니다. `fin_service/main.py` 의 `Account` 필드 정의에서 `StringConstraints` 가 `^[0-9]{2,6}-[0-9]{2,6}-[0-9]{2,8}$` 형식을 강제하므로, 유효한 계좌번호는 반드시 하이픈을 포함하며 3 덩어리로 나뉘어야 합니다. 따라서 `fin_service/logging_utils.py` 의 `ACCOUNT_RE` 를 `(?<!\\d)\\d{2,6}-\\d{2,6}-\\d{2,8}(?!\\d)`로 수정하여 하이픈을 포함한 계좌번호만 매칭되도록 해야 합니다.",
+    "diff": "",
+    "diff_truncated": false,
+    "test_result": {
+      "status": "passed",
+      "summary": "192 passed in 0.79s",
+      "failed": [],
+      "sandbox": "bwrap"
+    },
+    "repro_valid": false,
+    "attempts": 1,
+    "evidence": {
+      "code": [
+        "fin_service/main.py::_account_digits",
+        "fin_service/main.py::<module>",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/alerts.py::scrub",
+        "fin_service/transfer.py::LimitExceeded",
+        "fin_service/alerts.py::_scrub",
+        "fin_service/transfer.py::<module>"
+      ],
+      "knowledge": [
+        "RB-04-personal-data-exposure#1",
+        "architecture-overview#2",
+        "RB-04-personal-data-exposure#4",
+        "RB-02-transfer-complaints#1"
+      ]
+    },
+    "totals": {
+      "llm_calls": 4,
+      "prompt_tokens": 16158,
+      "output_tokens": 1888,
+      "seconds": 26.1
+    }
+  },
+  "history": [
+    {
+      "at": "2026-11-29T15:19:40.438314+00:00",
+      "from": null,
+      "to": "received",
+      "actor": "intake",
+      "note": ""
+    },
+    {
+      "at": "2026-11-29T15:23:09.376357+00:00",
+      "from": "received",
+      "to": "analyzing",
+      "actor": "worker-1",
+      "note": "시도 1"
+    },
+    {
+      "at": "2026-11-29T15:23:48.534745+00:00",
+      "from": "analyzing",
+      "to": "awaiting_verification",
+      "actor": "worker-1",
+      "note": "분석 완료"
+    },
+    {
+      "at": "2026-11-29T15:23:48.576867+00:00",
+      "from": "awaiting_verification",
+      "to": "awaiting_verification",
+      "actor": "runner",
+      "note": "결과 알림 보냄"
+    },
+    {
+      "at": "2026-11-29T15:25:53.413482+00:00",
+      "from": "awaiting_verification",
+      "to": "rejected",
+      "actor": "verifier1",
+      "note": "메신저 버튼"
+    }
+  ],
+  "provenance": {
+    "git_commit": "f0e92ca95d2916f983ccd51fd3e1401d7fd93df6",
+    "dirty": true
+  }
+}

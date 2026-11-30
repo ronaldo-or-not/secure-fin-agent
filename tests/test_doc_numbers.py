@@ -5,8 +5,12 @@ Day 5 적대적 검토: 처음 버전은 "문서 표 = 결과 파일"만 봐서,
 그래서 요약 = 행 평균, 행 지표 = 저장된 순위, 기록된 정답 해시 = 현재 정답 파일까지 검사한다.
 (이 검사도 결과 파일 전체를 일관되게 위조하는 것까지 막지는 못한다. BM25는 다시 돌려서 대조할 수 있다)
 """
+import glob
+import json
+
 import pytest
 
+from secure_fin_agent.config import PROJECT_ROOT
 from secure_fin_agent.eval import incidents
 from secure_fin_agent.eval import retrieval_bench as rb
 
@@ -205,3 +209,71 @@ def test_agent_eval_interpretation_claims_match_results():
     assert changed == ["llm_only 06", "rag 03", "rag 06", "rag 08"]
     assert all(by[("rag", n)]["09"]["guards_removed"] == ["fin_service/transfer.py: self._check_limits"] for n in (1, 2, 3))
     assert not any(x.get("guards_removed") for rows in agent for x in rows.values())
+
+
+def _day12(kind):
+    return [json.loads(open(f, encoding="utf-8").read())
+            for f in sorted(glob.glob(str(PROJECT_ROOT / "data" / "pipeline" / f"day12-{kind}-*.json")))]
+
+
+def test_day12_pipeline_claims_match_records():
+    # 완료 기준: 알림 100번 → Agent 호출 1번 (4회 모두), n8n이 넘긴 수는 순차 1·동시 21
+    (summary,) = _day12("summary")
+    runs = summary["runs"]
+    assert len(runs) == 4 and len(_day12("alerts")) == 4
+    assert all(r["count"] == 100 and r["incidents"] == 1 and r["agent_calls"] == 1 and r["api_created"] == 1
+               and r["unauthenticated_status"] == 403 for r in runs)
+    assert sorted((r["concurrency"], r["n8n_forwarded"]) for r in runs) == [(1, 1), (1, 1), (20, 21), (20, 21)]
+    assert sorted(s for r in runs for s in r["final_states"]) == ["approved", "failed", "failed", "rejected"]
+    # 버튼: 검증자의 승인은 상태를 바꾸지 못함, 사람 화면에 토큰·콜백 주소 없음, 두 수정안 모두 근거 약함·원인 틀림
+    clicks = {c["final_state"]: c for c in _day12("click")}
+    assert set(clicks) == {"approved", "rejected"}
+    steps = [(s["who"], s["action"], s["state_before"], s["state_after"]) for s in clicks["approved"]["steps"]]
+    assert steps == [("verifier1", "verify", "awaiting_verification", "awaiting_approval"),
+                     ("verifier1", "approve", "awaiting_approval", "awaiting_approval"),
+                     ("approver1", "approve", "awaiting_approval", "approved")]
+    assert all(not s["client_sees_integration"] and not s["client_sees_token"] for c in clicks.values() for s in c["steps"])
+    for c in clicks.values():
+        r = c["agent_result"]
+        assert r["agent_status"] == "unverified_candidate" and "근거 약함" in c["final_message"]
+        assert "ACCOUNT_DIGITS" not in r["root_cause"]["function"]
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "순차 1, 동시 21" in week2 and "4건 중 2건은 Agent가 수정안을 못 찾아" in week2
+
+
+def test_day12_adr005_numbers_match_records():
+    adr = (PROJECT_ROOT / "docs" / "decisions" / "005-n8n.md").read_text(encoding="utf-8")
+    red = {t: _day12(f"redeploy-{t}") for t in ("n8n", "api")}
+    n8n_total = [r["total_seconds"] for r in red["n8n"]]
+    n8n_wait = [r["steps"][-1]["seconds"] for r in red["n8n"]]
+    api_total = [r["total_seconds"] for r in red["api"]]
+    assert (n8n_total, n8n_wait, api_total) == ([46.3, 44.2], [8.8, 7.9], [4.4, 2.7])
+    assert red["api"][0]["steps"][0]["seconds"] == 3.5
+    assert "46.3초, 44.2초 (그중 n8n 재시작 후 응답까지 8.8초, 7.9초)" in adr and "빌드 3.5초" in adr
+    assert "4.4초 (응답 확인 잘못, 아래), 2.7초" in adr
+    # 바꾼 줄 수 (규칙 / 테스트)
+    def changed(diff_name):
+        counts, current = {}, None
+        for line in (PROJECT_ROOT / "docs" / "decisions" / "005" / diff_name).read_text(encoding="utf-8").splitlines():
+            if line.startswith("diff --git"):
+                current = line.split()[2]
+            elif line[:1] in "+-" and not line.startswith(("+++", "---")):
+                counts[current] = counts.get(current, 0) + 1
+        return counts
+    assert changed("rule-in-n8n.diff") == {"a/n8n/code/intake_filter.js": 4, "a/tests/test_n8n_flows.py": 12}
+    assert changed("rule-in-code.diff") == {"a/src/secure_fin_agent/orchestrator/app.py": 7, "a/tests/test_agent_worker.py": 9}
+    assert "| n8n | 4 / 12 |" in adr and "| 코드 (접수 API) | 7 / 9 |" in adr
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "재시작 후 응답까지 7.9~8.8초" in week2 and "깨끗한 비교 값이 없다" in week2
+
+
+def test_day12_after_review_recheck_matches_records():
+    base = PROJECT_ROOT / "data" / "pipeline" / "after-review"
+    (summary,) = [json.loads(f.read_text(encoding="utf-8")) for f in base.glob("day12-summary-*.json")]
+    runs = sorted((r["concurrency"], r["n8n_forwarded"], r["incidents"], r["agent_calls"]) for r in summary["runs"])
+    assert runs == [(1, 1, 1, 1), (20, 22, 1, 1)]
+    (click,) = [json.loads(f.read_text(encoding="utf-8")) for f in base.glob("day12-click-*.json")]
+    actors = [h["actor"] for h in click["history"] if h["to"] in ("awaiting_approval", "approved")]
+    assert click["final_state"] == "approved" and len(set(actors)) == 2 and all(a.startswith("mattermost:") for a in actors)
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "동시 20개 22, 순차 1" in week2

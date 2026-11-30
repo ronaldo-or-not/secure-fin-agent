@@ -1,0 +1,1060 @@
+{
+  "kind": "alerts",
+  "tag": "zqnypf",
+  "count": 100,
+  "concurrency": 20,
+  "scenario": "pilot",
+  "seconds": 4.16,
+  "http_status": {
+    "200": 100
+  },
+  "n8n_forwarded": 21,
+  "n8n_dropped": 79,
+  "drop_reasons": [
+    "1분 안에 같은 알림"
+  ],
+  "api_created": 1,
+  "api_duplicate": 20,
+  "incident_ids": [
+    "35149e298d7d"
+  ],
+  "incidents": {
+    "35149e298d7d": {
+      "state": "received",
+      "duplicates": 20
+    }
+  },
+  "unauthenticated_status": 403,
+  "results": [
+    {
+      "i": 0,
+      "status": 200,
+      "seconds": 0.459,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 1
+        }
+      }
+    },
+    {
+      "i": 1,
+      "status": 200,
+      "seconds": 0.325,
+      "response": {
+        "forwarded": true,
+        "status": 201,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": false,
+          "recurrence_of": null
+        }
+      }
+    },
+    {
+      "i": 2,
+      "status": 200,
+      "seconds": 0.713,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 11
+        }
+      }
+    },
+    {
+      "i": 3,
+      "status": 200,
+      "seconds": 0.697,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 9
+        }
+      }
+    },
+    {
+      "i": 4,
+      "status": 200,
+      "seconds": 0.641,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 6
+        }
+      }
+    },
+    {
+      "i": 5,
+      "status": 200,
+      "seconds": 0.618,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 4
+        }
+      }
+    },
+    {
+      "i": 6,
+      "status": 200,
+      "seconds": 0.655,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 7
+        }
+      }
+    },
+    {
+      "i": 7,
+      "status": 200,
+      "seconds": 0.867,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 13
+        }
+      }
+    },
+    {
+      "i": 8,
+      "status": 200,
+      "seconds": 0.635,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 5
+        }
+      }
+    },
+    {
+      "i": 9,
+      "status": 200,
+      "seconds": 0.538,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 3
+        }
+      }
+    },
+    {
+      "i": 10,
+      "status": 200,
+      "seconds": 0.687,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 8
+        }
+      }
+    },
+    {
+      "i": 11,
+      "status": 200,
+      "seconds": 0.79,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 12
+        }
+      }
+    },
+    {
+      "i": 12,
+      "status": 200,
+      "seconds": 0.701,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 10
+        }
+      }
+    },
+    {
+      "i": 13,
+      "status": 200,
+      "seconds": 0.913,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 15
+        }
+      }
+    },
+    {
+      "i": 14,
+      "status": 200,
+      "seconds": 0.511,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 2
+        }
+      }
+    },
+    {
+      "i": 15,
+      "status": 200,
+      "seconds": 0.884,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 14
+        }
+      }
+    },
+    {
+      "i": 16,
+      "status": 200,
+      "seconds": 0.942,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 18
+        }
+      }
+    },
+    {
+      "i": 17,
+      "status": 200,
+      "seconds": 0.967,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 19
+        }
+      }
+    },
+    {
+      "i": 18,
+      "status": 200,
+      "seconds": 0.937,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 17
+        }
+      }
+    },
+    {
+      "i": 19,
+      "status": 200,
+      "seconds": 0.925,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 16
+        }
+      }
+    },
+    {
+      "i": 20,
+      "status": 200,
+      "seconds": 0.777,
+      "response": {
+        "forwarded": true,
+        "status": 200,
+        "api": {
+          "id": "35149e298d7d",
+          "state": "received",
+          "duplicate": true,
+          "duplicates": 20
+        }
+      }
+    },
+    {
+      "i": 21,
+      "status": 200,
+      "seconds": 0.861,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 22,
+      "status": 200,
+      "seconds": 0.928,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 23,
+      "status": 200,
+      "seconds": 0.874,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 24,
+      "status": 200,
+      "seconds": 0.888,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 25,
+      "status": 200,
+      "seconds": 0.922,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 26,
+      "status": 200,
+      "seconds": 0.898,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 27,
+      "status": 200,
+      "seconds": 0.842,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 28,
+      "status": 200,
+      "seconds": 0.997,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 29,
+      "status": 200,
+      "seconds": 0.843,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 30,
+      "status": 200,
+      "seconds": 1.001,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 31,
+      "status": 200,
+      "seconds": 0.945,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 32,
+      "status": 200,
+      "seconds": 0.912,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 33,
+      "status": 200,
+      "seconds": 0.827,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 34,
+      "status": 200,
+      "seconds": 0.835,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 35,
+      "status": 200,
+      "seconds": 0.854,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 36,
+      "status": 200,
+      "seconds": 0.925,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 37,
+      "status": 200,
+      "seconds": 0.794,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 38,
+      "status": 200,
+      "seconds": 0.695,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 39,
+      "status": 200,
+      "seconds": 0.759,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 40,
+      "status": 200,
+      "seconds": 0.806,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 41,
+      "status": 200,
+      "seconds": 0.712,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 42,
+      "status": 200,
+      "seconds": 0.864,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 43,
+      "status": 200,
+      "seconds": 0.77,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 44,
+      "status": 200,
+      "seconds": 0.802,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 45,
+      "status": 200,
+      "seconds": 0.87,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 46,
+      "status": 200,
+      "seconds": 0.851,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 47,
+      "status": 200,
+      "seconds": 0.892,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 48,
+      "status": 200,
+      "seconds": 0.796,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 49,
+      "status": 200,
+      "seconds": 0.87,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 50,
+      "status": 200,
+      "seconds": 0.808,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 51,
+      "status": 200,
+      "seconds": 0.864,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 52,
+      "status": 200,
+      "seconds": 0.806,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 53,
+      "status": 200,
+      "seconds": 0.846,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 54,
+      "status": 200,
+      "seconds": 0.787,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 55,
+      "status": 200,
+      "seconds": 0.91,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 56,
+      "status": 200,
+      "seconds": 0.854,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 57,
+      "status": 200,
+      "seconds": 0.824,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 58,
+      "status": 200,
+      "seconds": 0.669,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 59,
+      "status": 200,
+      "seconds": 0.799,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 60,
+      "status": 200,
+      "seconds": 0.861,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 61,
+      "status": 200,
+      "seconds": 0.838,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 62,
+      "status": 200,
+      "seconds": 0.771,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 63,
+      "status": 200,
+      "seconds": 0.72,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 64,
+      "status": 200,
+      "seconds": 0.811,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 65,
+      "status": 200,
+      "seconds": 0.745,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 66,
+      "status": 200,
+      "seconds": 0.758,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 67,
+      "status": 200,
+      "seconds": 0.755,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 68,
+      "status": 200,
+      "seconds": 0.654,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 69,
+      "status": 200,
+      "seconds": 0.744,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 70,
+      "status": 200,
+      "seconds": 0.737,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 71,
+      "status": 200,
+      "seconds": 0.783,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 72,
+      "status": 200,
+      "seconds": 0.785,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 73,
+      "status": 200,
+      "seconds": 0.805,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 74,
+      "status": 200,
+      "seconds": 0.805,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 75,
+      "status": 200,
+      "seconds": 0.695,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 76,
+      "status": 200,
+      "seconds": 0.694,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 77,
+      "status": 200,
+      "seconds": 0.841,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 78,
+      "status": 200,
+      "seconds": 0.809,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 79,
+      "status": 200,
+      "seconds": 0.751,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 80,
+      "status": 200,
+      "seconds": 0.654,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 81,
+      "status": 200,
+      "seconds": 0.639,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 82,
+      "status": 200,
+      "seconds": 0.721,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 83,
+      "status": 200,
+      "seconds": 0.804,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 84,
+      "status": 200,
+      "seconds": 0.697,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 85,
+      "status": 200,
+      "seconds": 0.782,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 86,
+      "status": 200,
+      "seconds": 0.802,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 87,
+      "status": 200,
+      "seconds": 0.683,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 88,
+      "status": 200,
+      "seconds": 0.756,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 89,
+      "status": 200,
+      "seconds": 0.747,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 90,
+      "status": 200,
+      "seconds": 0.713,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 91,
+      "status": 200,
+      "seconds": 0.618,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 92,
+      "status": 200,
+      "seconds": 0.696,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 93,
+      "status": 200,
+      "seconds": 0.649,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 94,
+      "status": 200,
+      "seconds": 0.66,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 95,
+      "status": 200,
+      "seconds": 0.664,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 96,
+      "status": 200,
+      "seconds": 0.602,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 97,
+      "status": 200,
+      "seconds": 0.631,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 98,
+      "status": 200,
+      "seconds": 0.637,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    },
+    {
+      "i": 99,
+      "status": 200,
+      "seconds": 0.622,
+      "response": {
+        "forwarded": false,
+        "reason": "1분 안에 같은 알림"
+      }
+    }
+  ],
+  "provenance": {
+    "git_commit": "f0e92ca95d2916f983ccd51fd3e1401d7fd93df6",
+    "dirty": true
+  }
+}

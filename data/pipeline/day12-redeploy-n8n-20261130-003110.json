@@ -1,0 +1,25 @@
+{
+  "kind": "redeploy",
+  "target": "n8n",
+  "steps": [
+    {
+      "cmd": "python3 scripts/pipeline_setup.py",
+      "rc": 0,
+      "seconds": 35.8
+    },
+    {
+      "cmd": "docker restart sfa-pipeline-n8n-1",
+      "rc": 0,
+      "seconds": 0.5
+    },
+    {
+      "cmd": "응답 대기",
+      "seconds": 7.9
+    }
+  ],
+  "total_seconds": 44.2,
+  "provenance": {
+    "git_commit": "f0e92ca95d2916f983ccd51fd3e1401d7fd93df6",
+    "dirty": true
+  }
+}

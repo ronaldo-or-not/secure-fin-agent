@@ -20,4 +20,9 @@ gen REDIS_PASSWORD 24
 gen MM_ADMIN_PASSWORD 16 'Aa1!'
 gen N8N_OWNER_PASSWORD 16 'Aa1'
 gen API_TOKEN 32
+gen ACTION_SECRET 32          # Day 12: 메신저 버튼 토큰 (실행기가 발급, 접수 API가 확인)
+gen ALERT_WEBHOOK_TOKEN 32    # Day 12: n8n 알림 접수 웹훅 헤더 인증
+gen RESULT_WEBHOOK_TOKEN 32   # Day 12: n8n 결과 알림 웹훅 헤더 인증 (실행기 → n8n)
+gen MM_VERIFIER_PASSWORD 16 'Aa1!'   # Day 12: 시연용 검증자·승인자 계정
+gen MM_APPROVER_PASSWORD 16 'Aa1!'
 echo "완료: $f (권한 $(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"))"

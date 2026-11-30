@@ -1,0 +1,65 @@
+{
+  "kind": "summary",
+  "runs": [
+    {
+      "file": "day12-alerts-20261130-001939.json",
+      "count": 100,
+      "concurrency": 1,
+      "n8n_forwarded": 1,
+      "api_created": 1,
+      "api_duplicate": 0,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-001944.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 21,
+      "api_created": 1,
+      "api_duplicate": 20,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "rejected"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-002021.json",
+      "count": 100,
+      "concurrency": 1,
+      "n8n_forwarded": 1,
+      "api_created": 1,
+      "api_duplicate": 0,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "failed"
+      ],
+      "unauthenticated_status": 403
+    },
+    {
+      "file": "day12-alerts-20261130-002026.json",
+      "count": 100,
+      "concurrency": 20,
+      "n8n_forwarded": 21,
+      "api_created": 1,
+      "api_duplicate": 20,
+      "incidents": 1,
+      "agent_calls": 1,
+      "final_states": [
+        "approved"
+      ],
+      "unauthenticated_status": 403
+    }
+  ],
+  "provenance": {
+    "git_commit": "f0e92ca95d2916f983ccd51fd3e1401d7fd93df6",
+    "dirty": true
+  }
+}

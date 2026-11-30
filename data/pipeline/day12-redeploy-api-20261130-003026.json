@@ -1,0 +1,25 @@
+{
+  "kind": "redeploy",
+  "target": "api",
+  "steps": [
+    {
+      "cmd": ".env.pipeline build api",
+      "rc": 0,
+      "seconds": 1.4
+    },
+    {
+      "cmd": "up -d api",
+      "rc": 0,
+      "seconds": 0.7
+    },
+    {
+      "cmd": "응답 대기",
+      "seconds": 0.5
+    }
+  ],
+  "total_seconds": 2.7,
+  "provenance": {
+    "git_commit": "f0e92ca95d2916f983ccd51fd3e1401d7fd93df6",
+    "dirty": true
+  }
+}

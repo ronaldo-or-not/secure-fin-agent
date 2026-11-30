@@ -1,0 +1,250 @@
+{
+  "id": "sfaIncidentAction",
+  "name": "버튼 처리: 메신저 버튼 → 접수 API (검증·승인·반려)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "incident-action",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "버튼 콜백",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "de2d1ae1-ab7b-5a12-a317-2079f644dbf9",
+      "id": "d3576d80-a774-5c32-97ba-cba4088fba49"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 버튼 콜백 형식 확인. 맞지 않으면 접수 API를 부르지 않는다.\n// 누른 사람은 사용자 id로 넘긴다 (이름은 바꿀 수 있어서 '검증자 ≠ 승인자' 판정에 쓰지 않음, Day 12 검토).\n// id는 API 주소 경로에 들어간다: 'abc/../../incidents' 같은 값이면 우리 API 토큰으로 다른 API를 부르게 된다.\nconst b = $input.first().json.body || {};\nconst c = b.context || {};\nconst valid = /^[0-9a-f]{12}$/.test(String(c.id))\n  && ['verify', 'approve', 'reject'].includes(c.action)\n  && /^[0-9a-f]{64}$/.test(String(c.token))\n  && /^[a-z0-9]{26}$/.test(String(b.post_id))\n  && /^[a-z0-9]{26}$/.test(String(b.user_id))\n  && typeof b.user_name === 'string' && b.user_name.length > 0 && b.user_name.length <= 64;\nif (!valid) return [{ json: { valid: false } }];\nreturn [{\n  json: { valid: true, id: c.id, post_id: b.post_id, call: { action: c.action, actor_id: b.user_id, actor_name: b.user_name, token: c.token } },\n}];\n"
+      },
+      "name": "콜백 형식 확인",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "f0ea9e9a-25c2-55a4-9760-473976825aa6"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7f2c0a56-78ac-5144-b15e-a568b48fa7c1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "형식 맞음?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "990aa3a5-853c-56d0-ba62-2e26efd81b35"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://api:8000/incidents/{{ $json.id }}/action",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.call) }}"
+      },
+      "name": "접수 API 버튼 처리",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sfaApiToken",
+          "name": "접수 API 토큰"
+        }
+      },
+      "id": "c87e7719-ab6c-52cf-ae86-6d3fcb603d8f"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://mattermost:8065/api/v4/posts/{{ $('콜백 형식 확인').first().json.post_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "name": "원래 메시지 읽기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mmBotToken",
+          "name": "Mattermost 봇 토큰"
+        }
+      },
+      "id": "7588bbbc-0830-5663-adb1-78719695351a"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 버튼 처리 결과 → Mattermost 응답. 성공하면 같은 메시지의 버튼을 다음 단계로 바꾸고, 실패하면 누른 사람에게만 알린다.\nconst CALLBACK = 'http://n8n:5678/webhook/incident-action';\nconst res = $('접수 API 버튼 처리').first().json;\nconst post = $('원래 메시지 읽기').first().json;\nconst who = $('콜백 형식 확인').first().json.call.actor_name;\nif (res.statusCode !== 200) {\n  const detail = (res.body && res.body.detail) || '';\n  return [{ json: { ephemeral_text: `처리 안 됨 (${res.statusCode}): ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` } }];\n}\nconst inc = res.body;\nconst label = {\n  awaiting_approval: `:white_check_mark: 검증 완료 (${who}) → 2단계: 책임자 승인 (검증자와 다른 사람)`,\n  approved: `:white_check_mark: 승인 (${who}) → 반영은 별도 배포 단계`,\n  rejected: `:x: 반려 (${who})`,\n}[inc.state] || inc.state;\nconst prev = ((((post.props || {}).attachments) || [])[0] || {}).text || '';\nconst log = prev.startsWith('1단계') ? label : `${prev}\\n${label}`;\nconst button = (action, name, style) => ({\n  id: action, name, style,\n  integration: { url: CALLBACK, context: { id: inc.id, action, token: inc.next_token } },\n});\nconst actions = inc.next_token ? [button('approve', '승인', 'primary'), button('reject', '반려', 'danger')] : [];\nreturn [{ json: { update: { message: post.message, props: { attachments: [{ text: log, actions }] } } } }];\n"
+      },
+      "name": "응답 만들기",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "2cce4d86-16e9-5cd8-a131-2c217f279db5"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "name": "버튼 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "9c0d472f-270a-5a4d-9ce2-3b849e88e30a"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ephemeral_text: \"버튼 요청 형식이 맞지 않음\" }) }}",
+        "options": {}
+      },
+      "name": "형식 오류 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "id": "34b34320-f786-50e4-a66a-e96336f86c89"
+    }
+  ],
+  "connections": {
+    "버튼 콜백": {
+      "main": [
+        [
+          {
+            "node": "콜백 형식 확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "콜백 형식 확인": {
+      "main": [
+        [
+          {
+            "node": "형식 맞음?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "형식 맞음?": {
+      "main": [
+        [
+          {
+            "node": "접수 API 버튼 처리",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "형식 오류 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 API 버튼 처리": {
+      "main": [
+        [
+          {
+            "node": "원래 메시지 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "원래 메시지 읽기": {
+      "main": [
+        [
+          {
+            "node": "응답 만들기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "응답 만들기": {
+      "main": [
+        [
+          {
+            "node": "버튼 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "active": false
+}

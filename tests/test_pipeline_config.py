@@ -110,3 +110,36 @@ def test_workflows_contain_no_secrets():
         for node in wf["nodes"]:
             for cred in node.get("credentials", {}).values():
                 assert set(cred) <= {"id", "name"}, f"{path.name}: 자격 증명은 참조만"
+
+
+def test_containers_drop_capabilities_and_mostly_run_read_only():
+    # Day 12: Day 8·9 검토에서 미룬 것. 권한은 전부 빼고 시작에 필요한 것만 되돌린다
+    allowed_caps = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}
+    for name, svc in SERVICES.items():
+        assert svc["cap_drop"] == ["ALL"], name
+        assert set(svc.get("cap_add", [])) <= allowed_caps, name
+    for name in ("api", "n8n"):
+        assert SERVICES[name]["read_only"] is True, name
+    for name, svc in SERVICES.items():   # Compose configs(content)는 읽기 전용 컨테이너에 넣을 수 없다 (서버에서 확인)
+        assert not (svc.get("read_only") and svc.get("configs")), name
+    assert not SERVICES["api"].get("cap_add") and not SERVICES["mattermost"].get("cap_add")
+
+
+def test_proxy_resolves_upstreams_per_connection():
+    # 시작 때 한 번만 찾으면 컨테이너를 다시 만들었을 때(IP 변경) 프록시가 옛 주소로 보냈다
+    conf = COMPOSE["configs"]["proxy_conf"]["content"]
+    assert "resolver 127.0.0.11" in conf and "proxy_pass $$sfa_upstream;" in conf
+    assert not re.search(r"proxy_pass [a-z]+:\d+;", conf)
+
+
+def test_button_secret_is_required_by_the_api():
+    assert "ACTION_SECRET:?" in SERVICES["api"]["environment"]["ACTION_SECRET"]
+
+
+def test_server_result_folders_survive_sync():
+    # Day 10(data/eval)과 Day 12(data/pipeline): sync-server의 --delete가 서버에서 만든 기록을 지웠다
+    make = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
+    sync = make[make.index("sync-server:"):make.index("fetch-results:")]
+    for folder in ("data/eval", "data/pipeline"):
+        assert f"--filter 'protect {folder}/**'" in sync, folder
+        assert f"secure-fin-agent/{folder}/ ./{folder}/" in make, f"fetch-results가 {folder}를 가져와야 함"

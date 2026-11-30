@@ -1,0 +1,131 @@
+"""[서버] Agent 워커 실행기 (Day 12). 큐에서 장애를 꺼내 Agent로 처리하고, 결과를 n8n에 알린다.
+
+    python -m secure_fin_agent.orchestrator.runner [--name worker-1] [--once]
+
+환경 변수 (.env.pipeline에서 읽는다. 명령줄에 비밀값을 넣지 않는다)
+- REDIS_URL 대신 REDIS_PASSWORD + 프록시 포트(127.0.0.1:11530)
+- ACTION_SECRET: 버튼 토큰 발급 (action_token.py)
+- RESULT_WEBHOOK_TOKEN: n8n 결과 알림 웹훅의 헤더 인증
+
+알림은 처리 함수 안에서 보내지 않는다: 처리 함수가 끝난 뒤에 워커가 상태를 바꾸므로, 그 전에 알리면 버튼을 누를 때 아직 '분석 중'이다.
+워커가 run_once()를 마치고 돌려준 장애 id의 상태를 읽어서 알린다.
+
+알림은 '적어도 한 번'이다: 보낸 뒤에 표시(notified_상태)를 남긴다. 처음에는 표시를 먼저 남기고 보냈는데, 그 사이 실행기가 죽으면
+표시만 남아 영영 다시 보내지 않았다 (Day 12 검토). 지금은 보낸 직후 죽으면 다음 시작 때 한 번 더 보낼 수 있다 (중복 메시지 < 누락).
+n8n 결과 웹훅은 메신저 게시가 끝난 뒤 응답한다 (게시 실패 = 알림 실패).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import urllib.request
+from collections.abc import Callable
+
+from secure_fin_agent.orchestrator import action_token
+from secure_fin_agent.orchestrator.states import State
+from secure_fin_agent.orchestrator.store import IncidentStore
+
+log = logging.getLogger(__name__)
+
+NOTIFY_STATES = frozenset({State.AWAITING_VERIFICATION, State.FAILED})
+Send = Callable[[dict], None]
+
+
+def message(incident: dict, secret: str) -> dict:
+    """n8n에 보내는 결과 (n8n이 메신저 메시지와 버튼으로 바꾼다)."""
+    p, result = incident["payload"], dict(incident.get("result") or {})
+    if incident["state"] == State.FAILED.value and not result.get("stop_reason"):
+        # 워커 시도 상한 초과처럼 결과 없이 실패한 경우: 이력의 마지막 '실패' 전이 메모를 사유로 (Day 12 검토: "사유 없음"으로 표시됨)
+        result["stop_reason"] = next((h["note"] for h in reversed(incident.get("history", [])) if h.get("to") == "failed"),
+                                     None)
+    out = {"id": incident["id"], "state": incident["state"], "service": p.get("service"),
+           "endpoint": p.get("endpoint"), "severity": p.get("severity"), "message": p.get("message"),
+           "team": (p.get("details") or {}).get("team"), "duplicates": incident.get("duplicates", 0), "result": result}
+    if incident["state"] == State.AWAITING_VERIFICATION.value:
+        out["token"] = action_token.sign(secret, incident["id"], incident["state"])
+    return out
+
+
+def notify(store: IncidentStore, incident_id: str, send: Send, secret: str) -> bool:
+    """알릴 상태이고 아직 보내지 않았으면 보낸다. 보냈으면 True."""
+    incident = store.get(incident_id)
+    if incident is None or State(incident["state"]) not in NOTIFY_STATES:
+        return False
+    flag = f"notified_{incident['state']}"
+    if store.r.hexists(f"incident:{incident_id}", flag):
+        return False
+    try:
+        send(message(incident, secret))
+    except Exception as e:  # noqa: BLE001 — 알림 실패로 워커를 멈추지 않는다. 표시가 없으니 다음 시작 때 다시 보낸다
+        store.note(incident_id, "runner", f"결과 알림 실패 ({type(e).__name__})")
+        log.warning("알림 실패 %s: %s", incident_id, e)
+        return False
+    store.r.hset(f"incident:{incident_id}", flag, 1)
+    store.note(incident_id, "runner", "결과 알림 보냄")
+    return True
+
+
+def webhook_sender(url: str, token: str) -> Send:
+    def send(body: dict) -> None:
+        req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "X-SFA-Token": token})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+
+    return send
+
+
+def pending_notifications(store: IncidentStore) -> list[str]:
+    """알림 표시 없이 알릴 상태에 있는 장애 (알림 실패·실행기 중단 후 다시 보낼 것)."""
+    ids = []
+    for key in store.r.scan_iter("incident:*", count=500):
+        if key.count(":") != 1:
+            continue
+        state = store.r.hget(key, "state")
+        if state in {s.value for s in NOTIFY_STATES} and not store.r.hexists(key, f"notified_{state}"):
+            ids.append(key.split(":", 1)[1])
+    return ids
+
+
+def main(argv: list[str] | None = None) -> int:
+    import os
+
+    import redis
+
+    from secure_fin_agent.config import PROJECT_ROOT, load_settings
+    from secure_fin_agent.orchestrator.agent_processor import demo_workspace, make_processor, ollama_runner
+    from secure_fin_agent.orchestrator.worker import Worker
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--name", default="worker-1")
+    p.add_argument("--once", action="store_true", help="장애 하나만 처리하고 끝냄")
+    p.add_argument("--resend", action="store_true", help="보내지 못한 알림만 다시 보내고 끝냄")
+    p.add_argument("--webhook", default="http://127.0.0.1:11510/webhook/incident-result")
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    env = dict(line.split("=", 1) for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines() if "=" in line)
+    client = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")),
+                         password=env["REDIS_PASSWORD"], decode_responses=True)
+    store = IncidentStore(client)
+    secret = env["ACTION_SECRET"]
+    send = webhook_sender(args.webhook, env["RESULT_WEBHOOK_TOKEN"])
+    for incident_id in pending_notifications(store):   # 시작할 때 못 보낸 알림부터
+        log.info("다시 알림 %s: %s", incident_id, notify(store, incident_id, send, secret))
+    if args.resend:
+        return 0
+
+    processor = make_processor(store, args.name, demo_workspace, ollama_runner(load_settings()["llm"]["host"]))
+    worker = Worker(store, args.name, processor)
+    while True:
+        incident_id = worker.run_once(block_ms=5000)
+        if incident_id:
+            log.info("처리 %s → %s, 알림 %s", incident_id, store.state(incident_id),
+                     notify(store, incident_id, send, secret))
+            if args.once:
+                return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

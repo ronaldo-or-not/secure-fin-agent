@@ -27,3 +27,6 @@ eval/incidents/.active
 
 # 파이프라인 비밀번호·키 (서버에서 생성)
 .env.pipeline
+
+# 서버 실행기 로그: 서버 경로가 들어 있어 커밋하지 않는다 (Day 12)
+data/pipeline/**/*.log

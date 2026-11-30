@@ -1,0 +1,223 @@
+{
+  "id": "sfaIncidentIntake",
+  "name": "장애 접수: 알림 → 심각도·중복 필터 → 정보 보강 → 접수 API",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alert",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "name": "알림 받기",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "43e92aa2-0dca-5eee-ad39-f7274ecf56b0",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "alertWebhookAuth",
+          "name": "알림 웹훅 토큰"
+        }
+      },
+      "id": "a119ac27-e1c3-5577-980c-c23f28e9b882"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 접수 흐름: 심각도 필터 + 중복 제거(같은 알림 1분 안에 1회). 운영자가 n8n 화면에서 바꾸는 규칙이다.\n// 심각도를 중복 키에 넣는다: 같은 장애가 더 높은 심각도로 다시 오면 접수 API가 심각도를 올릴 수 있게 통과시킨다.\nconst WINDOW_MS = 60 * 1000;\nconst ACCEPT = ['critical', 'high', 'medium']; // low·warning은 Agent에 보내지 않는다\nconst body = $input.first().json.body || {};\nconst severity = String(body.severity || 'high');\nif (!ACCEPT.includes(severity)) {\n  return [{ json: { forward: false, reason: `심각도 ${severity}: 접수 안 함` } }];\n}\nconst key = JSON.stringify([\n  body.service, body.error_type, severity,\n  String(body.endpoint || '').replace(/\\/\\d+(?=\\/|$)/g, '/#'),\n  String(body.message || '').replace(/\\d+/g, '#'),\n]);\nconst data = $getWorkflowStaticData('global');\ndata.dedupe = data.dedupe || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(data.dedupe)) {\n  if (now - t >= WINDOW_MS) delete data.dedupe[k];\n}\nif (data.dedupe[key]) {\n  return [{ json: { forward: false, reason: '1분 안에 같은 알림' } }];\n}\n// 한계: 접수 API 호출이 성공하기 전에 기록한다. API가 실패하면 1분 동안 같은 알림이 다시 와도 걸러진다 (Day 12 검토, 미해결)\ndata.dedupe[key] = now;\nreturn [{ json: { forward: true, alert: body } }];\n"
+      },
+      "name": "심각도·중복 필터",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "87407336-aa3e-56bf-bab6-fbe55a60d3cf"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7608f57d-3131-5836-8f8b-9b7da524379e",
+              "leftValue": "={{ $json.forward }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "접수할 알림?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "0432b80f-5c8d-5475-938d-820a91bb88e8"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 정보 보강: 서비스별 담당 팀·배포 버전 (라우팅 표). 운영자가 n8n 화면에서 바꾼다.\nconst ROUTING = {\n  'fin-service': { team: '결제플랫폼팀', deploy_version: 'v1.4.2' },\n};\nconst FIELDS = ['service', 'error_type', 'endpoint', 'message', 'severity', 'trace_id'];\nconst alert = $input.first().json.alert;\nconst incident = {};\nfor (const k of FIELDS) {\n  if (alert[k] !== undefined && alert[k] !== null) incident[k] = alert[k];\n}\nincident.details = { ...(alert.details || {}), ...(ROUTING[alert.service] || { team: '미지정' }) };\nreturn [{ json: { incident } }];\n"
+      },
+      "name": "정보 보강",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "c5fd507b-6cc5-5796-b55c-c37687ad89ba"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/incidents",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.incident) }}"
+      },
+      "name": "접수 API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sfaApiToken",
+          "name": "접수 API 토큰"
+        }
+      },
+      "id": "f458c1cf-f28e-5f6d-b90e-53fe7cb58902"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ forwarded: true, status: $json.statusCode, api: $json.body }) }}",
+        "options": {}
+      },
+      "name": "접수 결과 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "4b743aaf-9f45-5396-8505-2b2a0bca1357"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ forwarded: false, reason: $json.reason }) }}",
+        "options": {}
+      },
+      "name": "걸러짐 응답",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "id": "c8a9ab4b-b7ec-5579-ae4b-2acdbe43c0b8"
+    }
+  ],
+  "connections": {
+    "알림 받기": {
+      "main": [
+        [
+          {
+            "node": "심각도·중복 필터",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "심각도·중복 필터": {
+      "main": [
+        [
+          {
+            "node": "접수할 알림?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수할 알림?": {
+      "main": [
+        [
+          {
+            "node": "정보 보강",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "걸러짐 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "정보 보강": {
+      "main": [
+        [
+          {
+            "node": "접수 API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 API": {
+      "main": [
+        [
+          {
+            "node": "접수 결과 응답",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "active": false
+}

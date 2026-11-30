@@ -1,0 +1,56 @@
+diff --git a/src/secure_fin_agent/orchestrator/app.py b/src/secure_fin_agent/orchestrator/app.py
+index d4263c5..403de3e 100644
+--- a/src/secure_fin_agent/orchestrator/app.py
++++ b/src/secure_fin_agent/orchestrator/app.py
+@@ -13,6 +13,7 @@ from __future__ import annotations
+ import hmac
+ import json
+ import os
++from datetime import datetime, timedelta, timezone
+ from typing import Annotated, Literal
+ 
+ import redis
+@@ -27,6 +28,8 @@ from secure_fin_agent.orchestrator.store import Conflict, IncidentStore
+ Short = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+ IncidentId = Annotated[str, Path(pattern=r"^[0-9a-f]{12}$")]  # 임의 문자열이면 다른 키(…:history)를 읽어 500이 났다
+ MAX_DETAILS_BYTES = 8_000
++KST = timezone(timedelta(hours=9))
++WEEKEND_ACCEPT = {"critical"}   # 주말(한국 시간 토·일)에는 critical만 접수 (라우팅 규칙 변경 비교, ADR-005)
+ 
+ 
+ class IncidentIn(BaseModel):
+@@ -62,7 +65,7 @@ class ButtonAction(BaseModel):
+ 
+ 
+ def create_app(client: redis.Redis | None = None, token: str | None = None,
+-               action_secret: str | None = None) -> FastAPI:
++               action_secret: str | None = None, now=lambda: datetime.now(KST)) -> FastAPI:
+     client = client or redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+     token = token if token is not None else os.environ.get("API_TOKEN", "")
+     if len(token) < 32:
+@@ -96,6 +99,8 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
+ 
+     @app.post("/incidents", status_code=201)
+     def create(body: IncidentIn):
++        if now().weekday() >= 5 and body.severity not in WEEKEND_ACCEPT:
++            return JSONResponse(status_code=202, content={"accepted": False, "reason": "주말: critical만 접수"})
+         try:
+             incident_id, created = store.create(body.model_dump())
+         except Conflict as e:
+diff --git a/tests/test_agent_worker.py b/tests/test_agent_worker.py
+index 1fadd01..377fe5a 100644
+--- a/tests/test_agent_worker.py
++++ b/tests/test_agent_worker.py
+@@ -172,3 +172,12 @@ def test_buttons_are_off_without_secret(store):
+ def test_symptom_includes_enrichment():
+     s = symptom_of({"payload": ALERT, "duplicates": 4})
+     assert ALERT["message"] in s and "결제플랫폼팀" in s and "4회" in s
++
++
++def test_weekend_accepts_only_critical(store):
++    from datetime import datetime
++    sat = TestClient(create_app(store.r, TOKEN, SECRET, now=lambda: datetime(2027, 1, 2, 12)))
++    mon = TestClient(create_app(store.r, TOKEN, SECRET, now=lambda: datetime(2027, 1, 4, 12)))
++    assert sat.post("/incidents", json={**ALERT, "severity": "high"}, headers=AUTH).status_code == 202
++    assert sat.post("/incidents", json=ALERT, headers=AUTH).status_code == 201
++    assert mon.post("/incidents", json={**ALERT, "severity": "high", "message": "다른 장애"}, headers=AUTH).status_code == 201
