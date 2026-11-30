@@ -1,0 +1,116 @@
+{
+  "kind": "e2e",
+  "attempts_planned": 2,
+  "rows": [
+    {
+      "attempt": 1,
+      "deployed_head_before": "619a2699d804eecd80f0242864a3c5e63987b424",
+      "trigger_status": 500,
+      "incident_id": "d586fbf55443",
+      "received_s": 2.0,
+      "agent_done_s": 37.0,
+      "agent_result": {
+        "agent_status": "unverified_candidate",
+        "root_cause": {
+          "file": "fin_service/tax.py",
+          "function": "LOCAL_INCOME_TAX_RATIO"
+        },
+        "stop_reason": null,
+        "warnings": [],
+        "policy_denied": [],
+        "deployed_head": "619a2699d804eecd80f0242864a3c5e63987b424",
+        "attempts": 1,
+        "repro_valid": false,
+        "diff": "diff --git a/fin_service/tax.py b/fin_service/tax.py\nindex 6bfed90..3488571 100644\n--- a/fin_service/tax.py\n+++ b/fin_service/tax.py\n@@ -17,7 +17,7 @@ from fin_service.money import floor_unit, floor_won\n \n VAT_RATE = Decimal(\"0.10\")                   # 부가가치세법 제30조: 10퍼센트\n BUSINESS_INCOME_TAX_RATE = Decimal(\"0.03\")   # 소득세법 제129조 제1항 제3호: 원천징수대상 사업소득 100분의 3\n-LOCAL_INCOME_TAX_RATIO = 0.10     # 지방세법 제103조의13 제1항: 소득세의 100분의 10\n+LOCAL_INCOME_TAX_RATIO = Decimal(\"0.10\")   # 지방세법 제103조의13 제1항: 소득세의 100분의 10\n SMALL_AMOUNT_EXEMPTION = Decimal(1000)       # 소득세법 제86조 제1호: 원천징수세액 1천원 미만이면 징수하지 않음\n                                              # 단, 시행령 제149조의3: 인적 용역을 계속·반복 공급한 소득은 예외(징수함)\n # 국고금 관리법 제47조 제1항: 국고금 수입·지출의 10원 미만 끝수는 계산하지 않음 (소득세).\n"
+      },
+      "notified": true,
+      "verifier_rule": "근거 약함 → 스테이징 재현 요청 200",
+      "clicks": [
+        {
+          "who": "verifier1",
+          "action": "verify",
+          "state_before": "awaiting_verification",
+          "mattermost_status": 200,
+          "state_after": "awaiting_approval",
+          "at": 1796024823.6855392
+        },
+        {
+          "who": "approver1",
+          "action": "approve",
+          "state_before": "awaiting_approval",
+          "mattermost_status": 200,
+          "state_after": "approved",
+          "at": 1796024824.9386709
+        }
+      ],
+      "deployer": {
+        "incident_id": "d586fbf55443",
+        "step": "deployed",
+        "detail": "619a2699d804 → 015a41ca8fbd, 183 passed in 0.74s",
+        "seconds": 3.9,
+        "at": "2026-11-30T16:47:08"
+      },
+      "deployed_s": 46.7,
+      "after_trigger_status": 200,
+      "outcome": "반영",
+      "final_state": "deployed",
+      "history": [
+        {
+          "from": null,
+          "to": "received",
+          "actor": "intake",
+          "note": "재발 (이전 566c3414e75c)"
+        },
+        {
+          "from": "received",
+          "to": "analyzing",
+          "actor": "worker-e2e",
+          "note": "시도 1"
+        },
+        {
+          "from": "analyzing",
+          "to": "awaiting_verification",
+          "actor": "worker-e2e",
+          "note": "분석 완료"
+        },
+        {
+          "from": "awaiting_verification",
+          "to": "awaiting_verification",
+          "actor": "runner",
+          "note": "결과 알림 보냄"
+        },
+        {
+          "from": "awaiting_verification",
+          "to": "awaiting_approval",
+          "actor": "mattermost:x56f1u7k5bbfuy6156dfid14dr",
+          "note": "메신저 버튼 (verifier1)"
+        },
+        {
+          "from": "awaiting_approval",
+          "to": "approved",
+          "actor": "mattermost:57mnq4afebrcmjffkf8odzu88a",
+          "note": "메신저 버튼 (approver1)"
+        },
+        {
+          "from": "approved",
+          "to": "deployed",
+          "actor": "deploy:deployer",
+          "note": "배포 담당 자동 반영"
+        }
+      ],
+      "audit": {
+        "ok": true,
+        "entries": 7,
+        "sealed": 7,
+        "reason": ""
+      },
+      "deployed_head_after": "015a41ca8fbd76f5cccbaf5abf1a5ea88d50d8c8"
+    }
+  ],
+  "deployed": 1,
+  "tried": 1,
+  "provenance": {
+    "git_commit": "33913bf76e1a05da056932ee4a29d2a66f499395",
+    "dirty": true
+  }
+}

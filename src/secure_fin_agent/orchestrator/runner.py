@@ -22,6 +22,7 @@ import json
 import logging
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 
 from secure_fin_agent.orchestrator import action_token
 from secure_fin_agent.orchestrator.states import State
@@ -95,7 +96,12 @@ def main(argv: list[str] | None = None) -> int:
     import redis
 
     from secure_fin_agent.config import PROJECT_ROOT, load_settings
-    from secure_fin_agent.orchestrator.agent_processor import demo_workspace, make_processor, ollama_runner
+    from secure_fin_agent.orchestrator.agent_processor import (
+        demo_workspace,
+        deployed_workspace,
+        make_processor,
+        ollama_runner,
+    )
     from secure_fin_agent.orchestrator.audit import AuditLog
     from secure_fin_agent.orchestrator.worker import Worker
 
@@ -104,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--once", action="store_true", help="장애 하나만 처리하고 끝냄")
     p.add_argument("--resend", action="store_true", help="보내지 못한 알림만 다시 보내고 끝냄")
     p.add_argument("--webhook", default="http://127.0.0.1:11510/webhook/incident-result")
+    p.add_argument("--deployed", type=Path, help="Day 14: 운영 배포 저장소 (작업 공간 = 그 HEAD 복제). 없으면 details.scenario 시연")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -123,7 +130,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.resend:
         return 0
 
-    processor = make_processor(store, args.name, demo_workspace, ollama_runner(load_settings()["llm"]["host"]),
+    prepare = deployed_workspace(args.deployed) if args.deployed else demo_workspace
+    processor = make_processor(store, args.name, prepare, ollama_runner(load_settings()["llm"]["host"]),
                                seal=audit.seal)
     worker = Worker(store, args.name, processor)
     while True:

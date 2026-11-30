@@ -320,3 +320,40 @@ def test_day13_final_server_run_matches_records():
     week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
     assert "같은 폴더의 알림 기록 6회(동시 20개 5회, 순차 1회)는 모두 장애 1건·Agent 호출 1번이다" in week2
     assert "원인(`_scrub`, `mask_account`)이 틀렸는데" in week2
+
+
+def test_day14_e2e_matches_records():
+    (d,) = [json.loads(f.read_text(encoding="utf-8")) for f in (PROJECT_ROOT / "data" / "pipeline" / "day14").glob("day14-e2e-*.json")]
+    assert d["attempts_planned"] == 3 and d["tried"] == 1 and d["deployed"] == 1 and d["provenance"]["dirty"]
+    (row,) = d["rows"]
+    assert (row["trigger_status"], row["received_s"], row["agent_done_s"], row["deployed_s"], row["after_trigger_status"]) == (
+        500, 2.0, 32.0, 38.6, 200)
+    assert row["agent_result"]["agent_status"] == "unverified_candidate" and "요청 200" in row["verifier_rule"]
+    assert row["agent_result"]["root_cause"]["function"] == "business_income_withholding"
+    assert '+LOCAL_INCOME_TAX_RATIO = Decimal("0.10")' in row["agent_result"]["diff"]
+    assert [c["who"] for c in row["clicks"]] == ["verifier1", "approver1"] and row["deployer"]["step"] == "deployed"
+    assert row["audit"] == {"ok": True, "entries": 7, "sealed": 7, "reason": ""}
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "38.6초에 반영 완료" in week2 and "32초 뒤 Agent 결과(근거 약함)" in week2 and "(1회 시도, 1회 반영)" in week2
+
+
+def test_retro_week2_claim_about_approved_pilot_fixes():
+    clicks = [json.loads(f.read_text(encoding="utf-8")) for f in (PROJECT_ROOT / "data" / "pipeline").rglob("day12-click-*.json")]
+    approved = [c["agent_result"] for c in clicks if c["final_state"] == "approved"]
+    assert len(approved) == 5 and all(a["agent_status"] == "unverified_candidate" for a in approved)
+    assert not any("ACCOUNT_DIGITS" in a["root_cause"]["function"] for a in approved)
+    retro = (PROJECT_ROOT / "docs" / "retro-week2.md").read_text(encoding="utf-8")
+    assert "승인까지 간 수정안 5건 모두" in retro
+
+
+def test_retro_week2_alert_storm_numbers():
+    latest = {}
+    for f in (PROJECT_ROOT / "data" / "pipeline").rglob("day12-summary-*.json"):
+        latest[f.parent] = max(latest.get(f.parent, f), f)   # 폴더마다 마지막 집계(앞 집계를 포함)
+    runs = [r for f in latest.values() for r in json.loads(f.read_text(encoding="utf-8"))["runs"]]
+    assert len(runs) == 16 and all((r["incidents"], r["agent_calls"]) == (1, 1) for r in runs)
+    assert {r["n8n_forwarded"] for r in runs if r["concurrency"] == 20} == {20, 21, 22}
+    retro = (PROJECT_ROOT / "docs" / "retro-week2.md").read_text(encoding="utf-8")
+    alerts = list((PROJECT_ROOT / "data" / "pipeline").rglob("day12-alerts-*.json"))
+    assert len(alerts) == 17 and all(len(json.loads(f.read_text(encoding="utf-8"))["incident_ids"]) == 1 for f in alerts)
+    assert "기록된 실행 17회 모두, 집계 파일 기준 16회" in retro and "n8n 통과 20~22" in retro

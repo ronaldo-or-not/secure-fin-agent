@@ -190,3 +190,13 @@ def test_result_message_shows_patch_warnings_and_policy_denials():
     assert "@channel" not in out["message"] and not any(x.startswith("@") for x in out["message"].split("\n"))
     quiet, _ = run_js("result_message.js", {"body": RESULT})
     assert "수정안 경고" not in quiet["message"] and "정책 거부" not in quiet["message"]
+
+
+@needs_node
+def test_enrich_keeps_only_the_traceback_tail_and_drops_recent_logs():
+    # Day 14: 운영 서비스 알림의 스택 트레이스 끝부분만 Agent에게 (직전 로그는 요청 내용이 많아 넣지 않음)
+    alert = {**ALERT, "traceback": "a" * 3000 + "TypeError: x", "recent_logs": ["요청 본문"]}
+    out, _ = run_js("intake_enrich.js", {"alert": alert})
+    tb = out["incident"]["details"]["traceback"]
+    assert len(tb) == 1500 and tb.endswith("TypeError: x") and "recent_logs" not in out["incident"]
+    assert "recent_logs" not in out["incident"]["details"]

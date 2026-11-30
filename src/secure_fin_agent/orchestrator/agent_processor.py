@@ -41,6 +41,7 @@ from secure_fin_agent.orchestrator.store import IncidentStore
 log = logging.getLogger(__name__)
 
 MAX_DIFF_CHARS = 6000
+MAX_TRACEBACK = 1500
 WorkspaceFactory = Callable[[dict, Path], Path]          # (장애, 임시 폴더) → 작업 공간
 AgentRunner = Callable[[str, Path, int], dict]            # (증상, 작업 공간, 수정 재시도 상한) → run_agent 결과
 
@@ -63,6 +64,9 @@ def symptom_of(incident: dict) -> str:
             lines.append(f"- {label}: {p['details'][key]}")
     if incident.get("duplicates"):
         lines.append(f"- 같은 알림 반복: {incident['duplicates']}회")
+    tb = str((p.get("details") or {}).get("traceback") or "")[-MAX_TRACEBACK:]
+    if tb:   # Day 14: 운영 서비스 알림의 스택 트레이스 끝부분 (n8n이 details로 옮김). 요청 내용이 섞일 수 있는 바깥 글이다
+        lines += ["", "## 스택 트레이스 (끝부분, 알림 원문)", "```", tb.replace("```", "'''"), "```"]
     return "\n".join(lines)
 
 
@@ -95,6 +99,7 @@ def make_processor(store: IncidentStore, name: str, prepare: WorkspaceFactory, r
         try:
             with tempfile.TemporaryDirectory(prefix="sfa-incident-") as tmp:
                 ws = prepare(incident, Path(tmp))
+                deployed_head = _git_head(ws)   # 수정안을 만든 배포 커밋: 결과(→ 결정 영수증)에 묶여 배포 담당이 대조한다
                 result = run(symptom_of(incident), ws, max_attempts)
         except NoWorkspace as e:
             summary = {"agent_status": "failed", "stop_reason": f"작업 공간 없음: {e}"}
@@ -103,12 +108,31 @@ def make_processor(store: IncidentStore, name: str, prepare: WorkspaceFactory, r
         if str(result.get("stop_reason") or "").startswith("도구 오류"):
             raise AgentToolError(result["stop_reason"])
         summary = summarize(result)
+        if deployed_head:
+            summary["deployed_head"] = deployed_head
         if result.get("status") == "failed":
             store.transition(incident["id"], State.FAILED, name, f"Agent 수정안 없음: {result.get('stop_reason')}",
                              result=summary)
         return summary
 
     return process
+
+
+def _git_head(ws: Path) -> str | None:
+    import subprocess
+    out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws, capture_output=True, text=True, check=False)
+    return out.stdout.strip() or None
+
+
+def deployed_workspace(deployed: Path, service: str = "fin-service") -> WorkspaceFactory:
+    """Day 14: 운영 중인 배포 저장소의 지금 HEAD를 복제한 작업 공간. 어느 코드를 쓸지는 실행기 설정으로 정한다
+    (알림의 details.scenario는 알림을 보내는 쪽이 정하는 값이고 실제 알림에는 없다)."""
+    def prepare(incident: dict, tmp: Path) -> Path:
+        from secure_fin_agent.e2e.scenario import clone_deployed
+        if incident["payload"].get("service") != service:   # 다른 서비스 장애를 이 저장소로 고치지 않는다 (검토 지적)
+            raise NoWorkspace(f"배포 저장소는 {service}용 ({incident['payload'].get('service')!r})")
+        return clone_deployed(deployed, tmp / "ws")
+    return prepare
 
 
 def demo_workspace(incident: dict, tmp: Path) -> Path:

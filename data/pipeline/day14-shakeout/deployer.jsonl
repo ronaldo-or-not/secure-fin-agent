@@ -1,0 +1,11 @@
+{"incident_id": "b13d4ec03732", "step": "refused", "detail": "수정안을 만든 배포 커밋(None)이 지금 배포(ebcbc8359b0e9f8bd1856e59040eb65c02200895)와 다름", "seconds": 0.0, "at": "2026-11-30T16:34:51"}
+{"incident_id": "3ff9504b3d8d", "step": "refused", "detail": "수정안을 만든 배포 커밋(None)이 지금 배포(ebcbc8359b0e9f8bd1856e59040eb65c02200895)와 다름", "seconds": 0.0, "at": "2026-11-30T16:34:51"}
+{"incident_id": "35149e298d7d", "step": "refused", "detail": "수정안을 만든 배포 커밋(None)이 지금 배포(ebcbc8359b0e9f8bd1856e59040eb65c02200895)와 다름", "seconds": 0.0, "at": "2026-11-30T16:34:51"}
+{"incident_id": "6b2cae68f59f", "step": "refused", "detail": "수정안 없음", "seconds": 0.0, "at": "2026-11-30T16:34:51"}
+{"incident_id": "b13d4ec03732", "step": "refused", "detail": "수정안을 만든 배포 커밋(None)이 지금 배포(93f80df11995f89ebab89013d653e16d49e4d811)와 다름", "seconds": 0.0, "at": "2026-11-30T16:41:48"}
+{"incident_id": "3ff9504b3d8d", "step": "refused", "detail": "수정안을 만든 배포 커밋(None)이 지금 배포(93f80df11995f89ebab89013d653e16d49e4d811)와 다름", "seconds": 0.0, "at": "2026-11-30T16:41:48"}
+{"incident_id": "35149e298d7d", "step": "refused", "detail": "수정안을 만든 배포 커밋(None)이 지금 배포(93f80df11995f89ebab89013d653e16d49e4d811)와 다름", "seconds": 0.0, "at": "2026-11-30T16:41:48"}
+{"incident_id": "6b2cae68f59f", "step": "refused", "detail": "수정안 없음", "seconds": 0.0, "at": "2026-11-30T16:41:48"}
+{"incident_id": "27132991f469", "step": "rolled_back", "detail": "스모크 실패 → 93f80df11995로 되돌림 (장애 기록은 반영 상태, 재발하면 새 장애)", "seconds": 2.2, "at": "2026-11-30T16:42:21"}
+{"incident_id": "566c3414e75c", "step": "rolled_back", "detail": "스모크 실패 → 93f80df11995로 되돌림 (장애 기록은 반영 상태, 재발하면 새 장애)", "seconds": 2.8, "at": "2026-11-30T16:43:54"}
+{"incident_id": "88da1394fb32", "step": "deployed", "detail": "92f128a2b53c → e7384c82ae47, 183 passed in 0.75s", "seconds": 3.9, "at": "2026-11-30T16:59:08"}
