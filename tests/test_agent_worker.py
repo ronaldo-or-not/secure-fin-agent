@@ -31,7 +31,7 @@ class FakeAgent:
     def __init__(self, *results):
         self.results, self.calls = list(results), []
 
-    def __call__(self, symptom, ws, max_attempts):
+    def __call__(self, symptom, ws, max_attempts, expected_error=None):
         self.calls.append(symptom)
         r = self.results.pop(0) if len(self.results) > 1 else self.results[0]
         if isinstance(r, Exception):

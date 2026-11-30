@@ -75,6 +75,11 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 
 표는 `mutation_guards report`가 결과 파일에서 만든다. 손으로 고치지 않는다. 두 번 쟀다.
 
+<!-- guards:stale -->
+> **측정 뒤 코드가 바뀜 (3주차, 재측정 예정: [week3.md](week3.md) Day 18).** 아래 두 결과는 커밋 `6457d7f`의 소스로 잰 것이다.
+> 그 뒤 바뀐 고정 파일: `src/secure_fin_agent/agent/graph.py` (Day 15: 알림 예외 종류로 서비스 코드 안에서 실패하는 재현 테스트도 유효).
+> 바뀐 부분의 변형은 아래 표에 없다. 문서 대조 테스트가 이 표시와 바뀐 파일 목록을 확인한다.
+
 ### 1차: Mac, 테스트 추가 전 (eval/mutation/guards.json)
 
 <!-- guards:begin -->

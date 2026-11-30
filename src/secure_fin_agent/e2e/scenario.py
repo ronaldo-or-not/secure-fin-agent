@@ -24,14 +24,14 @@ DEMO = {
 GIT = ["git", "-c", "user.name=fin-service-deploy", "-c", "user.email=deploy@fin-service.invalid"]
 
 
-def prepare_deployed(root: Path) -> str:
+def prepare_deployed(root: Path, scenario: dict = DEMO) -> str:
     """DEMO 장애가 들어간 '배포 상태' 저장소를 만든다. 그 장애로 실패하는 테스트는 빼고 커밋한다 (prepare_pilot과 같은 방식:
     실패 테스트가 남아 있으면 Agent 그래프의 통과 수 대조(기존 + 재현)가 올바른 수정도 거부한다). 커밋 해시를 돌려준다."""
     root = Path(root)
     if root.exists():
         raise FileExistsError(f"이미 있음: {root}")
     shutil.copytree(incidents.SERVICE_ROOT, root, ignore=incidents.WORKSPACE_IGNORE)
-    incidents.apply_edits(DEMO, root)
+    incidents.apply_edits(scenario, root)
     _, failed = incidents.run_tests(root)
     by_file: dict[str, set[str]] = {}
     for f in failed:
@@ -41,10 +41,10 @@ def prepare_deployed(root: Path) -> str:
         incidents._remove_tests(root / file, names)
     code, still, _ = incidents._run_tests_detail(root)
     if code != 0:
-        raise incidents.IncidentError(f"DEMO 배포 상태가 테스트를 통과하지 않음: {still}")
+        raise incidents.IncidentError(f"{scenario['id']} 배포 상태가 테스트를 통과하지 않음: {still}")
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run([*GIT, "add", "-A"], cwd=root, check=True)
-    subprocess.run([*GIT, "commit", "-q", "-m", "fin-service 배포 (DEMO 장애 포함)"], cwd=root, check=True)
+    subprocess.run([*GIT, "commit", "-q", "-m", f"fin-service 배포 ({scenario['id']} 장애 포함)"], cwd=root, check=True)
     return head(root)
 
 

@@ -73,19 +73,51 @@ GUARD_RUNS = {run: __import__("json").loads(path.read_text(encoding="utf-8"))
               for run, (path, _, _) in mg.RUNS.items() if path.exists()}
 
 
+def test_mutation_report_says_when_code_changed_after_measurement():
+    # 고정 파일을 측정 뒤에 고치면 보고서 숫자는 지금 코드의 숫자가 아니다 → 보고서에 바뀐 파일 목록과 함께 표시해야 한다
+    changed = changed_since_measurement()
+    text = mg.DOC.read_text(encoding="utf-8")
+    if changed:
+        assert STALE_MARK in text, f"측정 뒤 바뀐 파일 {changed} → mutation-report.md에 {STALE_MARK} 표시와 목록 추가"
+        block = text[text.index(STALE_MARK):text.index(STALE_MARK) + 2000]
+        assert all(f"`{c}`" in block for c in changed), "표시 아래에 바뀐 파일을 모두 적을 것"
+    else:
+        assert STALE_MARK not in text, "코드가 측정 때와 같으면 표시를 지울 것"
+
+
 @pytest.mark.parametrize("run", sorted(GUARD_RUNS))
 def test_guard_mutation_table_matches_results(run):
+    """표는 결과에서 생성 (손으로 고치지 않음)."""
     _, begin, end = mg.RUNS[run]
     text = mg.DOC.read_text(encoding="utf-8")
     table = text[text.index(begin) + len(begin):text.index(end)].strip()
     assert table == mg.render_markdown(GUARD_RUNS[run]), "표를 손으로 고쳤거나 결과가 바뀜 → mutation_guards report"
 
 
+# 측정한 소스가 들어 있는 커밋. 두 결과의 소스 해시가 이 커밋의 파일과 같다 (Mac 1차는 커밋 전 코드로 쟀고, 같은 내용이 이 커밋에 들어감).
+# 3주차부터 고정 파일을 고친다 (사용자 결정, 2026-11-30): 결과는 이 커밋의 소스와 대조하고, 지금 코드가 다르면
+# 보고서에 "측정 뒤 코드가 바뀜" 표시가 있어야 한다 (아래 테스트). 다시 재면 새 결과·새 커밋으로 바꾼다.
+MEASURED_SOURCES_COMMIT = "6457d7f9addf5386797fdcd89ae78d2667894e0f"
+STALE_MARK = "<!-- guards:stale -->"
+
+
+def _sha_at(commit: str, path: str) -> str:
+    import hashlib
+    import subprocess
+    blob = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=mg.PROJECT_ROOT, capture_output=True, check=True).stdout
+    return hashlib.sha256(blob).hexdigest()
+
+
+def changed_since_measurement() -> list[str]:
+    g = next(iter(GUARD_RUNS.values()))
+    return sorted(src for src, sha in g["sources_sha256"].items() if mg._sha256(mg.PROJECT_ROOT / src) != sha)
+
+
 @pytest.mark.parametrize("run", sorted(GUARD_RUNS))
-def test_guard_mutation_results_match_current_code_and_are_consistent(run):
+def test_guard_mutation_results_match_measured_code_and_are_consistent(run):
     g = GUARD_RUNS[run]
     for src, sha in g["sources_sha256"].items():
-        assert mg._sha256(mg.PROJECT_ROOT / src) == sha, f"{src}가 측정 후 바뀜 → 다시 측정"
+        assert _sha_at(MEASURED_SOURCES_COMMIT, src) == sha, f"{src}: 결과의 소스 해시가 측정 커밋의 파일과 다름"
     assert set(g["survivors"]) == {n for n, s in g["statuses"].items() if s == "survived"}
     assert "not checked" not in g["statuses"].values()
     for s in g["survivors"].values():

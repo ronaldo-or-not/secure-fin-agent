@@ -148,7 +148,8 @@ def test_workspace_comes_from_the_deployed_head_and_is_recorded(deployed):
     from secure_fin_agent.orchestrator.store import IncidentStore
     seen = {}
 
-    def run(symptom, ws, max_attempts):
+    def run(symptom, ws, max_attempts, expected_error=None):
+        seen["expected_error"] = expected_error
         seen["files"] = (ws / "fin_service" / "tax.py").read_text(encoding="utf-8")
         return {"status": "fixed_candidate", "diff": "x", "steps": []}
 
@@ -156,6 +157,7 @@ def test_workspace_comes_from_the_deployed_head_and_is_recorded(deployed):
     iid, _ = store.create({"service": "fin-service", "error_type": "TypeError", "endpoint": "POST /x", "message": "m"})
     summary = make_processor(store, "w", deployed_workspace(deployed), run)(store.get(iid))
     assert summary["deployed_head"] == head(deployed) and DEMO["edits"][0]["replace"] in seen["files"]
+    assert seen["expected_error"] == "TypeError"                 # 알림의 예외 종류가 Agent에게 간다 (Day 15)
 
 
 def test_symptom_carries_the_traceback_tail_as_quoted_text():

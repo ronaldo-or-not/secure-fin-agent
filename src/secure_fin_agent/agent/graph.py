@@ -113,6 +113,33 @@ def _count(summary: str, word: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+EXCEPTION_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+SERVICE_DIR = "fin_service/"
+
+
+def raised_in_service(output: str, test_id: str) -> bool:
+    """--tb=short 출력에서 그 테스트의 마지막 프레임(예외 줄 바로 앞)이 서비스 코드(fin_service/)인지.
+
+    Day 14 끝까지 시연에서 발견: 운영 알림을 내는 장애는 처리되지 않은 예외라, 올바른 재현 테스트도 assert가 아닌 그 예외로 실패한다.
+    같은 예외라도 테스트 자신의 실수(잘못된 인자 등)는 테스트 파일 줄에서 나고, 장애는 서비스 코드 줄에서 난다 → 마지막 프레임으로 구분.
+    출력이 잘려 그 테스트 구간을 찾지 못하면 False (보수적으로 무효).
+    """
+    name = test_id.split("::", 1)[-1].replace("::", ".")
+    lines = output.splitlines()
+    starts = [i for i, ln in enumerate(lines) if re.fullmatch(rf"_+ {re.escape(name)} _+", ln.strip())]
+    if not starts:
+        return False
+    last_frame = None
+    for ln in lines[starts[0] + 1:]:
+        if re.fullmatch(r"_+ \S+ _+", ln.strip()) or ln.startswith("="):
+            break
+        if re.match(r"^\S+\.py:\d+: in ", ln):
+            last_frame = ln
+        if ln.startswith("E   "):
+            break
+    return bool(last_frame and last_frame.startswith(SERVICE_DIR))
+
+
 def repro_failure_reasons(output: str) -> dict[str, str]:
     """pytest 요약 줄(-rfE)에서 재현 테스트별 실패 이유."""
     reasons = {}
@@ -123,7 +150,18 @@ def repro_failure_reasons(output: str) -> dict[str, str]:
     return reasons
 
 
-def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_attempts: int = 2):
+def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_attempts: int = 2,
+                expected_error: str | None = None):
+    """expected_error: 알림의 예외 종류 (예: "TypeError"). 주면 그 예외로 서비스 코드 안에서 실패하는 재현 테스트도 유효 (Day 15).
+    없으면(평가 시나리오) 예전과 같다: assert 실패만 유효."""
+    if expected_error is not None and not EXCEPTION_NAME.fullmatch(expected_error):
+        expected_error = None   # 알림에서 온 값이다. 이름 형식이 아니면 쓰지 않는다
+
+    def is_repro(test_id: str, reason: str, output: str) -> bool:
+        if reason.startswith(_REPRO_REASON):
+            return True
+        return bool(expected_error) and reason.startswith(f"{expected_error}:") and raised_in_service(output, test_id)
+
     def step(state: AgentState, node: str, start: float, reply=None, **extra) -> list[dict]:
         rec = {"node": node, "seconds": round(time.perf_counter() - start, 2), "llm_calls": 0,
                "prompt_tokens": 0, "output_tokens": 0, **extra}
@@ -180,6 +218,9 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
                 "이 장애를 재현하는 pytest 테스트를 쓰세요. 지금 코드에서는 **실패**하고, 올바르게 고치면 통과해야 합니다.\n"
                 "- `from fin_service.모듈 import 이름` 으로 가져옵니다. 파일·네트워크·환경 변수를 쓰지 않습니다\n"
                 "- 증상에 적힌 올바른 동작(기대값)을 검사합니다. 테스트 함수 이름은 test_ 로 시작합니다")
+        if expected_error:
+            user += (f"\n- 알림의 예외는 {expected_error}입니다. 장애 코드를 그대로 부르면 서비스 코드 안에서 이 예외가 나는 테스트도 재현으로 인정합니다"
+                     " (테스트 코드 자신의 실수로 난 예외는 인정하지 않습니다)")
         if feedback:
             user += f"\n\n## 직전 재현 테스트의 문제\n{feedback}"
         reply = ask("repro", user, REPRO_SCHEMA)
@@ -197,7 +238,7 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
             return {"repro_attempts": attempts, "repro_valid": False, "repro_feedback": str(e),
                     "steps": step(state, "repro", t, reply, valid=False)}
         reasons = repro_failure_reasons(out.get("output_tail", ""))
-        broken = {t: r for t, r in reasons.items() if not r.startswith(_REPRO_REASON)}
+        broken = {t: r for t, r in reasons.items() if not is_repro(t, r, out.get("output_tail", ""))}
         valid = out["status"] == "failed" and bool(reasons) and not broken
         if not valid:
             tools.remove_test(REPRO_PATH)  # 재현 못 한 테스트(또는 실행 안 되는 테스트)가 전체 테스트를 깨지 않게
@@ -305,9 +346,10 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
     return g.compile()
 
 
-def run_agent(symptom: str, llm: LLM, tools: AgentTools, max_attempts: int = 3) -> dict[str, Any]:
+def run_agent(symptom: str, llm: LLM, tools: AgentTools, max_attempts: int = 3,
+              expected_error: str | None = None) -> dict[str, Any]:
     """Agent를 끝까지 돌리고 결과(원인·diff·재현 여부·단계 기록)를 돌려준다. 실패도 결과로 돌려준다."""
-    graph = build_graph(llm, tools, max_attempts=max_attempts)
+    graph = build_graph(llm, tools, max_attempts=max_attempts, expected_error=expected_error)
     try:
         # 노드 수 상한: 정상 경로 + 재현 재시도 + 수정 재시도마다 3노드. 넘으면 LangGraph가 GraphRecursionError
         state = graph.invoke({"symptom": symptom, "steps": []},

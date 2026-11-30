@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 MAX_DIFF_CHARS = 6000
 MAX_TRACEBACK = 1500
 WorkspaceFactory = Callable[[dict, Path], Path]          # (장애, 임시 폴더) → 작업 공간
-AgentRunner = Callable[[str, Path, int], dict]            # (증상, 작업 공간, 수정 재시도 상한) → run_agent 결과
+AgentRunner = Callable[..., dict]   # (증상, 작업 공간, 수정 재시도 상한, expected_error=알림 예외 종류) → run_agent 결과
 
 
 class AgentToolError(Exception):
@@ -100,7 +100,8 @@ def make_processor(store: IncidentStore, name: str, prepare: WorkspaceFactory, r
             with tempfile.TemporaryDirectory(prefix="sfa-incident-") as tmp:
                 ws = prepare(incident, Path(tmp))
                 deployed_head = _git_head(ws)   # 수정안을 만든 배포 커밋: 결과(→ 결정 영수증)에 묶여 배포 담당이 대조한다
-                result = run(symptom_of(incident), ws, max_attempts)
+                # 알림의 예외 종류: 그 예외로 서비스 코드 안에서 실패하는 재현 테스트도 유효 (Day 15, graph.py)
+                result = run(symptom_of(incident), ws, max_attempts, expected_error=incident["payload"].get("error_type"))
         except NoWorkspace as e:
             summary = {"agent_status": "failed", "stop_reason": f"작업 공간 없음: {e}"}
             store.transition(incident["id"], State.FAILED, name, summary["stop_reason"], result=summary)
@@ -149,7 +150,7 @@ def demo_workspace(incident: dict, tmp: Path) -> Path:
 
 
 def ollama_runner(host: str, retrieval: str = "vector") -> AgentRunner:
-    def run(symptom: str, ws: Path, max_attempts: int) -> dict:
+    def run(symptom: str, ws: Path, max_attempts: int, expected_error: str | None = None) -> dict:
         from secure_fin_agent.agent.graph import run_agent
         from secure_fin_agent.agent.llm import ollama
         from secure_fin_agent.agent.policy import GuardedTools
@@ -157,7 +158,7 @@ def ollama_runner(host: str, retrieval: str = "vector") -> AgentRunner:
 
         index, _ = build_search(ws, retrieval)
         tools = GuardedTools(ws, search=index, sandbox_backend="bwrap")
-        result = run_agent(symptom, ollama(host), tools, max_attempts=max_attempts)
+        result = run_agent(symptom, ollama(host), tools, max_attempts=max_attempts, expected_error=expected_error)
         result["policy_denied"] = [d.as_dict() for d in tools.decisions if not d.allowed]
         return result
 
