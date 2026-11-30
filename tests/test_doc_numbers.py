@@ -357,3 +357,17 @@ def test_retro_week2_alert_storm_numbers():
     alerts = list((PROJECT_ROOT / "data" / "pipeline").rglob("day12-alerts-*.json"))
     assert len(alerts) == 17 and all(len(json.loads(f.read_text(encoding="utf-8"))["incident_ids"]) == 1 for f in alerts)
     assert "기록된 실행 17회 모두, 집계 파일 기준 16회" in retro and "n8n 통과 20~22" in retro
+
+
+def test_day14_committed_rerun_matches_records():
+    base = PROJECT_ROOT / "data" / "pipeline" / "day14-committed"
+    (d,) = [json.loads(f.read_text(encoding="utf-8")) for f in base.glob("day14-e2e-*.json")]
+    assert d["provenance"] == {"git_commit": "c22b1c5d58d21ea73520def0287e90511a5b0902", "dirty": False}
+    assert (d["attempts_planned"], d["tried"], d["deployed"]) == (3, 1, 1)
+    (row,) = d["rows"]
+    assert (row["trigger_status"], row["received_s"], row["agent_done_s"], row["deployed_s"], row["after_trigger_status"]) == (
+        500, 2.0, 222.1, 231.6, 200)
+    assert row["agent_result"]["root_cause"]["function"] == "LOCAL_INCOME_TAX_RATIO" and "요청 200" in row["verifier_rule"]
+    assert row["audit"] == {"ok": True, "entries": 7, "sealed": 7, "reason": ""} and row["deployer"]["step"] == "deployed"
+    week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
+    assert "222.1초 뒤 Agent 결과(근거 약함)" in week2 and "231.6초에 반영" in week2
