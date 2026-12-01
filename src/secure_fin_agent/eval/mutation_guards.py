@@ -131,6 +131,9 @@ def category(s: dict) -> str:
 
 # ── 변형마다의 판정 (eval/mutation/verdicts.yaml) ──
 VERDICT_FILE = PROJECT_ROOT / "eval" / "mutation" / "verdicts.yaml"
+# 실행마다 판정 파일 (Day 18: 3차 실행은 같은 변형의 판정을 물려받고 새 변형만 새로 판정한다)
+VERDICT_FILES = {"linux-after": VERDICT_FILE, "linux-day18": PROJECT_ROOT / "eval" / "mutation" / "verdicts-day18.yaml"}
+PENDING = "PENDING"   # 아직 판정하지 않은 새 변형 (남아 있으면 판정 테스트가 실패한다)
 VERDICTS = ["equivalent", "gap", "untested"]   # 동등 / 남긴 공백 / 일부러 검사하지 않는 글자
 
 
@@ -268,9 +271,10 @@ def render_markdown(result: dict) -> str:
         fname = RUNS[result.get("run", "mac-before")][0].name
         lines += ["", (f"전체 실행 뒤 테스트를 추가하고 생존 변형 {k + sv}개를 골라 다시 돌림: 잡힘 {k}, 여전히 생존 {sv} "
                        f"(목록: {fname} `followup`). 위 표는 추가 전 값이다.")]
-    if VERDICT_FILE.exists():
+    vfile = VERDICT_FILES.get(result.get("run", ""))
+    if vfile is not None and vfile.exists():
         import yaml
-        v = yaml.safe_load(VERDICT_FILE.read_text(encoding="utf-8"))
+        v = yaml.safe_load(vfile.read_text(encoding="utf-8"))
         if v["run"] == result.get("run"):
             codes = Counter(v["mutants"][n] for n in result["survivors"] if n in v["mutants"])
             by_verdict = Counter()
@@ -288,6 +292,43 @@ def render_markdown(result: dict) -> str:
                 k_v = sum(n for c, n in later.items() if v["reasons"][c]["verdict"] == verdict)
                 lines.append(f"| {names[verdict]} | {by_verdict[verdict]} | {k_v} | {detail} |")
     return "\n".join(lines)
+
+
+def _func_of(mutant: str) -> str:
+    """secure_fin_agent.agent.graph.x_build_graph__mutmut_10 → agent/graph.py::x_build_graph (번호를 뺀 함수)."""
+    return f"{module_of(mutant)}::{mutant.split('.')[-1].rsplit('__mutmut_', 1)[0]}"
+
+
+def inherit(new_run: str = "linux-day18", old_run: str = "linux-after") -> dict:
+    """새 실행의 생존 변형에 옛 판정을 물려준다. 같은 함수에서 같은 줄(minus)을 같은 줄(plus)로 바꾼 변형이면 같은 판정.
+    물려받지 못한 변형은 규칙(VERDICT_RULES)이 붙은 이유면 그 이유로, 아니면 PENDING (사람이 판정). 결과: VERDICT_FILES[new_run]."""
+    import yaml
+    old_res = json.loads(RUNS[old_run][0].read_text(encoding="utf-8"))
+    new_res = json.loads(RUNS[new_run][0].read_text(encoding="utf-8"))
+    old_v = yaml.safe_load(VERDICT_FILES[old_run].read_text(encoding="utf-8"))
+    by_key = {}
+    for name, s in old_res["survivors"].items():
+        if name in old_v["mutants"]:
+            by_key.setdefault((_func_of(name), s["minus"], s["plus"]), set()).add(old_v["mutants"][name])
+    rule_code = {r["rule"]: c for c, r in old_v["reasons"].items() if r.get("rule")}
+    mutants, how = {}, Counter()
+    for name, s in sorted(new_res["survivors"].items()):
+        codes = by_key.get((_func_of(name), s["minus"], s["plus"]), set())
+        rule = next((r for r, f in VERDICT_RULES.items() if f(s)), None)
+        if len(codes) == 1:
+            mutants[name], src = next(iter(codes)), "inherited"
+        elif rule is not None:
+            mutants[name], src = rule_code[rule], "rule"
+        else:
+            mutants[name], src = PENDING, "pending"
+        how[src] += 1
+    used = set(mutants.values()) - {PENDING}
+    out = {"run": new_run, "inherited_from": old_run, "reasons": {c: r for c, r in old_v["reasons"].items() if c in used},
+           "mutants": mutants}
+    VERDICT_FILES[new_run].write_text("# 3차(Day 18) 생존 변형 판정. 같은 변형은 2차 판정을 물려받았다 (mutation_guards.inherit).\n"
+                                      "# PENDING은 아직 판정하지 않은 새 변형이다.\n"
+                                      + yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
+    return dict(how)
 
 
 def report() -> None:
@@ -310,4 +351,5 @@ if __name__ == "__main__":
         print(followup(names, run=run) | {"tests_sha256": "..."})
     else:
         run = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv else "mac-before"
-        {"collect": lambda: collect(fresh="--fresh" in sys.argv, run=run), "report": report}[sys.argv[1]]()
+        {"collect": lambda: collect(fresh="--fresh" in sys.argv, run=run), "report": report,
+         "inherit": lambda: print(inherit())}[sys.argv[1]]()

@@ -98,6 +98,9 @@ def test_guard_mutation_table_matches_results(run):
 # 3주차부터 고정 파일을 고친다 (사용자 결정, 2026-11-30): 결과는 이 커밋의 소스와 대조하고, 지금 코드가 다르면
 # 보고서에 "측정 뒤 코드가 바뀜" 표시가 있어야 한다 (아래 테스트). 다시 재면 새 결과·새 커밋으로 바꾼다.
 MEASURED_SOURCES_COMMIT = "6457d7f9addf5386797fdcd89ae78d2667894e0f"
+# Day 18: 실행마다 측정한 소스의 커밋 (3차는 고정 파일 변경 뒤 한 번의 재측정)
+MEASURED_BY_RUN = {"mac-before": MEASURED_SOURCES_COMMIT, "linux-after": MEASURED_SOURCES_COMMIT,
+                   "linux-day18": "6a330f3ee166ae6ed3d0fc56708ff287f41ddb6a"}
 STALE_MARK = "<!-- guards:stale -->"
 
 
@@ -109,7 +112,8 @@ def _sha_at(commit: str, path: str) -> str:
 
 
 def changed_since_measurement() -> list[str]:
-    g = next(iter(GUARD_RUNS.values()))
+    # 가장 최근 실행 기준 (3차 결과가 있으면 그것)
+    g = GUARD_RUNS.get("linux-day18") or next(iter(GUARD_RUNS.values()))
     return sorted(src for src, sha in g["sources_sha256"].items() if mg._sha256(mg.PROJECT_ROOT / src) != sha)
 
 
@@ -117,7 +121,7 @@ def changed_since_measurement() -> list[str]:
 def test_guard_mutation_results_match_measured_code_and_are_consistent(run):
     g = GUARD_RUNS[run]
     for src, sha in g["sources_sha256"].items():
-        assert _sha_at(MEASURED_SOURCES_COMMIT, src) == sha, f"{src}: 결과의 소스 해시가 측정 커밋의 파일과 다름"
+        assert _sha_at(MEASURED_BY_RUN[run], src) == sha, f"{src}: 결과의 소스 해시가 측정 커밋의 파일과 다름"
     assert set(g["survivors"]) == {n for n, s in g["statuses"].items() if s == "survived"}
     assert "not checked" not in g["statuses"].values()
     for s in g["survivors"].values():
@@ -130,13 +134,16 @@ def test_guard_mutation_results_match_measured_code_and_are_consistent(run):
         assert set(fu["tests_sha256"]) == set(mg.TESTS_BY_RUN[run] + mg.COPIED_HELPERS)
 
 
-VERDICTS = (__import__("yaml").safe_load(mg.VERDICT_FILE.read_text(encoding="utf-8"))
-            if mg.VERDICT_FILE.exists() else None)
+VERDICT_SETS = {run: __import__("yaml").safe_load(path.read_text(encoding="utf-8"))
+                for run, path in mg.VERDICT_FILES.items() if path.exists() and run in GUARD_RUNS}
 
 
-@pytest.mark.skipif(VERDICTS is None, reason="판정 기록 없음")
-def test_every_survivor_has_a_checkable_verdict():
+@pytest.mark.parametrize("run", sorted(VERDICT_SETS) or [pytest.param(None, marks=pytest.mark.skip(reason="판정 기록 없음"))])
+def test_every_survivor_has_a_checkable_verdict(run):
     # 변형마다의 판정: 생존 변형과 정확히 같은 집합, 허용된 판정, 규칙이 붙은 이유는 저장된 diff에서 양방향으로 다시 확인
+    VERDICTS = VERDICT_SETS[run]
+    assert VERDICTS["run"] == run
+    assert mg.PENDING not in VERDICTS["mutants"].values(), "판정하지 않은 새 변형(PENDING)이 남음"
     survivors = GUARD_RUNS[VERDICTS["run"]]["survivors"]
     reasons, mutants = VERDICTS["reasons"], VERDICTS["mutants"]
     assert set(mutants) == set(survivors), "생존 변형과 판정 목록이 다름 → verdicts.yaml 갱신"
@@ -425,3 +432,14 @@ def test_day20_index_numbers_match_the_record():
     text = (PROJECT_ROOT / "docs" / "week3.md").read_text(encoding="utf-8")
     got = re.search(r"<!-- opt:begin -->(.*?)<!-- opt:end -->", text).group(1)
     assert got == want and d["dirty"] is False
+
+
+def test_verdict_inheritance_on_the_same_run_inherits_everything(tmp_path, monkeypatch):
+    # Day 18: 3차 실행은 같은 변형(같은 함수·같은 줄 변경)의 2차 판정을 물려받는다. 같은 결과를 넣으면 모두 물려받아야 한다
+    import yaml
+    monkeypatch.setitem(mg.RUNS, "self-check", mg.RUNS["linux-after"])
+    monkeypatch.setitem(mg.VERDICT_FILES, "self-check", tmp_path / "v.yaml")
+    how = mg.inherit("self-check", "linux-after")
+    old = yaml.safe_load(mg.VERDICT_FILE.read_text(encoding="utf-8"))
+    new = yaml.safe_load((tmp_path / "v.yaml").read_text(encoding="utf-8"))
+    assert how.get("pending", 0) == 0 and new["mutants"] == old["mutants"]
