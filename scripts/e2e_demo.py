@@ -125,7 +125,7 @@ def setup(deployed: Path) -> None:
     print("배포 저장소:", deployed, "커밋", prepare_deployed(deployed)[:12])
 
 
-def run_attempts(deployed: Path, attempts: int) -> None:
+def run_attempts(deployed: Path, attempts: int, isolated: bool = False, day: str = "day14") -> None:
     from secure_fin_agent.e2e.deployer import api, head
     from secure_fin_agent.e2e.scenario import DEMO
     e, s = pd.env(), pd.store()
@@ -136,8 +136,11 @@ def run_attempts(deployed: Path, attempts: int) -> None:
     py = [str(ROOT / ".venv" / "bin" / "python"), "-m"]
     deployer = subprocess.Popen([*py, "secure_fin_agent.e2e.deployer", "--deployed", str(deployed), "--record", str(record_path),
                                  "--port", str(PORT)], cwd=ROOT, stdout=logs["deployer"], stderr=subprocess.STDOUT)
-    runner = subprocess.Popen([*py, "secure_fin_agent.orchestrator.runner", "--name", "worker-e2e", "--deployed", str(deployed)],
-                              cwd=ROOT, stdout=logs["runner"], stderr=subprocess.STDOUT)
+    runner_args = ["--name", "worker-e2e", "--deployed", str(deployed)]
+    # Day 19: --isolated면 실행기를 bwrap 안에서 (scripts/run_runner_isolated.sh: 실행기용 키만, docker 소켓·홈 가림, 테스트는 대리)
+    runner_cmd = (["bash", str(ROOT / "scripts" / "run_runner_isolated.sh"), *runner_args] if isolated
+                  else [*py, "secure_fin_agent.orchestrator.runner", *runner_args])
+    runner = subprocess.Popen(runner_cmd, cwd=ROOT, stdout=logs["runner"], stderr=subprocess.STDOUT)
     rows = []
     try:
         if not wait_for(_up, 90):
@@ -197,8 +200,8 @@ def run_attempts(deployed: Path, attempts: int) -> None:
             except subprocess.TimeoutExpired:
                 p.kill()
     record = {"kind": "e2e", "attempts_planned": attempts, "rows": rows, "clicks_by": "시연 스크립트 (고정 규칙 v2, 사람 판단 아님)",
-              "deployed": sum(r.get("outcome") == "반영" for r in rows), "tried": len(rows)}
-    print("기록:", pd.save("e2e", record, day="day14").relative_to(ROOT))
+              "deployed": sum(r.get("outcome") == "반영" for r in rows), "tried": len(rows), "runner_isolated": isolated}
+    print("기록:", pd.save("e2e", record, day=day).relative_to(ROOT))
 
 
 def _up() -> bool:
@@ -223,11 +226,13 @@ def main() -> None:
         sp.add_argument("--deployed", type=Path, required=True)
         if name == "run":
             sp.add_argument("--attempts", type=int, default=3)
+            sp.add_argument("--isolated", action="store_true", help="실행기를 bwrap 안에서 (Day 19)")
+            sp.add_argument("--day", default="day14", help="기록 폴더 (data/pipeline/<day>)")
     args = p.parse_args()
     if args.cmd == "setup":
         setup(args.deployed.expanduser())
     else:
-        run_attempts(args.deployed.expanduser(), args.attempts)
+        run_attempts(args.deployed.expanduser(), args.attempts, args.isolated, args.day)
 
 
 if __name__ == "__main__":

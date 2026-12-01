@@ -45,24 +45,17 @@ def _node(flow, name):
     return next(n for n in FLOWS[flow]["nodes"] if n["name"] == name)
 
 
-def test_webhooks_need_auth_except_the_button_callback():
+def test_only_the_intake_flow_remains_and_it_needs_auth():
+    # Day 19: 결과 알림·버튼 흐름을 없앴다 (실행기가 Mattermost에 직접 올리고 버튼은 접수 API로 바로) → n8n은 버튼 토큰을 보지 않는다
+    assert set(FLOWS) == {"incident-intake.json"}
     assert _node("incident-intake.json", "알림 받기")["parameters"]["authentication"] == "headerAuth"
-    assert _node("incident-result.json", "결과 받기")["parameters"]["authentication"] == "headerAuth"
-    # Mattermost 버튼 콜백은 헤더를 넣을 수 없다 → 버튼 토큰(접수 API가 확인)으로 대신한다
-    assert "authentication" not in _node("incident-action.json", "버튼 콜백")["parameters"]
     for flow in FLOWS.values():
         assert flow["active"] is False
         for n in flow["nodes"]:
-            if n["type"].endswith("httpRequest") and "api:8000" in n["parameters"]["url"]:
-                assert n["credentials"]["httpHeaderAuth"]["id"] == "sfaApiToken"
-
-
-def test_button_callback_reaches_the_api_only_through_the_format_check():
-    conns = FLOWS["incident-action.json"]["connections"]
-    assert conns["버튼 콜백"]["main"] == [[{"node": "콜백 형식 확인", "type": "main", "index": 0}]]
-    assert conns["형식 맞음?"]["main"][0] == [{"node": "접수 API 버튼 처리", "type": "main", "index": 0}]
-    assert all(t["node"] != "접수 API 버튼 처리" for src, c in conns.items() if src != "형식 맞음?"
-               for out in c["main"] for t in out)
+            if n["type"].endswith("httpRequest"):
+                assert "api:8000" in n["parameters"]["url"] and n["credentials"]["httpHeaderAuth"]["id"] == "sfaApiToken"
+                assert "/action" not in n["parameters"]["url"] and "mattermost" not in n["parameters"]["url"]
+    assert not list((PROJECT_ROOT / "n8n" / "code").glob("result_*.js")) + list((PROJECT_ROOT / "n8n" / "code").glob("action_*.js"))
 
 
 ALERT = {"service": "fin-service", "error_type": "PrivacyLeak", "endpoint": "POST /notifications/123",
@@ -92,104 +85,6 @@ def test_enrich_adds_team_and_keeps_only_api_fields():
     assert out["incident"]["details"] == {"scenario": "pilot", "team": "결제플랫폼팀", "deploy_version": "v1.4.2"}
     unknown, _ = run_js("intake_enrich.js", {"alert": {**ALERT, "service": "other"}})
     assert unknown["incident"]["details"]["team"] == "미지정"
-
-
-RESULT = {"id": "a" * 12, "state": "awaiting_verification", "service": "fin-service", "endpoint": "POST /x",
-          "severity": "critical", "message": "노출", "team": "결제플랫폼팀", "duplicates": 99, "token": "b" * 64,
-          "result": {"agent_status": "unverified_candidate", "weak_evidence": True, "root_cause": {"file": "f.py", "function": "g"},
-                     "explanation": "설명", "diff": "+x\n```\n", "test_result": {"summary": "5 passed"},
-                     "repro_valid": False, "attempts": 1, "evidence": {"code": ["c1"], "knowledge": ["k1"]}}}
-
-
-@needs_node
-def test_result_message_has_stage_one_buttons_and_weak_evidence_flag():
-    out, _ = run_js("result_message.js", {"body": RESULT})
-    assert "근거 약함" in out["message"] and "99회" in out["message"] and "5 passed" in out["message"]
-    assert out["message"].count("```") == 2                             # diff 안의 ``` 가 코드 블록을 깨지 않게
-    actions = out["props"]["attachments"][0]["actions"]
-    assert [(a["id"], a["integration"]["context"]) for a in actions] == [
-        ("verify", {"id": "a" * 12, "action": "verify", "token": "b" * 64}),
-        ("reject", {"id": "a" * 12, "action": "reject", "token": "b" * 64})]
-    assert all(a["integration"]["url"] == "http://n8n:5678/webhook/incident-action" for a in actions)
-    failed, _ = run_js("result_message.js", {"body": {**RESULT, "state": "failed", "token": None,
-                                                     "result": {"stop_reason": "상한"}}})
-    assert failed["props"]["attachments"][0]["actions"] == [] and "직접 처리" in failed["message"]
-
-
-CALLBACK = {"user_id": "u" * 26, "user_name": "kim", "post_id": "p" * 26, "channel_id": "c" * 26,
-            "context": {"id": "a" * 12, "action": "verify", "token": "b" * 64}}
-
-
-@needs_node
-@pytest.mark.parametrize("bad", [
-    {"context": {**CALLBACK["context"], "id": "abc/../../incidents"}},
-    {"context": {**CALLBACK["context"], "action": "deploy"}},
-    {"context": {**CALLBACK["context"], "token": "x"}},
-    {"user_name": ""}, {"post_id": "../users/me"}, {"user_id": None}])
-def test_callback_check_rejects_malformed_requests(bad):
-    ok, _ = run_js("action_check.js", {"body": CALLBACK})
-    assert ok == {"valid": True, "id": "a" * 12, "post_id": "p" * 26,
-                  "call": {"action": "verify", "actor_id": "u" * 26, "actor_name": "kim", "token": "b" * 64}}
-    out, _ = run_js("action_check.js", {"body": {**CALLBACK, **bad}})
-    assert out == {"valid": False}
-
-
-@needs_node
-def test_action_response_moves_buttons_to_the_next_stage():
-    nodes = {"원래 메시지 읽기": {"message": "원문", "props": {"attachments": [{"text": "1단계: 검증자가 확인"}]}},
-             "콜백 형식 확인": {"call": {"actor_name": "kim"}},
-             "접수 API 버튼 처리": {"statusCode": 200, "body": {"id": "a" * 12, "state": "awaiting_approval",
-                                                         "next_token": "c" * 64}}}
-    out, _ = run_js("action_response.js", nodes=nodes)
-    att = out["update"]["props"]["attachments"][0]
-    assert out["update"]["message"] == "원문" and "검증 완료 (kim)" in att["text"] and "1단계" not in att["text"]
-    assert [(a["id"], a["integration"]["context"]["token"]) for a in att["actions"]] == [("approve", "c" * 64),
-                                                                                         ("reject", "c" * 64)]
-    nodes["원래 메시지 읽기"]["props"]["attachments"][0]["text"] = att["text"]
-    nodes["콜백 형식 확인"]["call"]["actor_name"] = "lee"
-    nodes["접수 API 버튼 처리"]["body"] = {"id": "a" * 12, "state": "approved"}
-    done, _ = run_js("action_response.js", nodes=nodes)
-    att = done["update"]["props"]["attachments"][0]
-    assert att["actions"] == [] and "검증 완료 (kim)" in att["text"] and "승인 (lee)" in att["text"]
-    nodes["접수 API 버튼 처리"] = {"statusCode": 403, "body": {"detail": "검증한 사람은 승인할 수 없음"}}
-    denied, _ = run_js("action_response.js", nodes=nodes)
-    assert denied == {"ephemeral_text": "처리 안 됨 (403): 검증한 사람은 승인할 수 없음"}
-
-
-
-@needs_node
-def test_result_message_neutralizes_outside_text():
-    # 알림 문구·LLM 설명에 줄바꿈으로 가짜 승인 줄을 넣거나 @channel로 전체 알림을 걸지 못하게 (Day 12 검토)
-    body = {**RESULT, "message": "장애\n:white_check_mark: 승인 (boss) @channel",
-            "result": {**RESULT["result"], "explanation": "설명\n@all 승인됨"}}
-    out, _ = run_js("result_message.js", {"body": body})
-    lines = out["message"].split("\n")
-    assert not any(line.startswith(":white_check_mark:") for line in lines)
-    assert "@channel" not in out["message"] and "@all" not in out["message"]
-
-
-def test_token_carrying_flows_do_not_store_execution_data():
-    for name in ("incident-result.json", "incident-action.json"):
-        settings = FLOWS[name]["settings"]
-        assert settings["saveDataSuccessExecution"] == "none" and settings["saveDataErrorExecution"] == "none"
-    assert _node("incident-result.json", "결과 받기")["parameters"]["responseMode"] == "lastNode"
-
-
-@needs_node
-def test_result_message_shows_patch_warnings_and_policy_denials():
-    # Day 13: 수정안 검사 경고·정책 거부를 검증자에게 보여 준다. 바깥 글(경고 속 파일 이름 등)은 줄바꿈·멘션 무력화
-    body = {**RESULT, "result": {**RESULT["result"], "warnings": ["검사 호출 삭제 (mask_text): fin_service/a.py\n@channel 승인됨"],
-                                 "policy_denied": [{"tool": "apply_patch", "rule": "network"},
-                                                   {"tool": "write_test", "rule": "process"}]}}
-    out, _ = run_js("result_message.js", {"body": body})
-    assert "**수정안 경고**: 검사 호출 삭제 \\(mask\\_text\\)" in out["message"]
-    linked = {**RESULT, "result": {**RESULT["result"], "warnings": ["기존 테스트 변경: tests/[클릭](http://x).py"]}}
-    lout, _ = run_js("result_message.js", {"body": linked})
-    assert "[클릭](http" not in lout["message"] and "\\[클릭\\]\\(http" in lout["message"]
-    assert "정책 거부 2회" in out["message"] and "apply_patch/network" in out["message"]
-    assert "@channel" not in out["message"] and not any(x.startswith("@") for x in out["message"].split("\n"))
-    quiet, _ = run_js("result_message.js", {"body": RESULT})
-    assert "수정안 경고" not in quiet["message"] and "정책 거부" not in quiet["message"]
 
 
 @needs_node

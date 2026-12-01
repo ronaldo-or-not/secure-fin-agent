@@ -20,15 +20,16 @@ import hmac
 import json
 import logging
 import os
+import re
 from pathlib import Path as FsPath
 from typing import Annotated, Literal
 
 import redis
-from fastapi import Depends, FastAPI, Header, HTTPException, Path
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from secure_fin_agent.orchestrator import action_token
+from secure_fin_agent.orchestrator import action_token, mm_message
 from secure_fin_agent.orchestrator.audit import AuditLog, receipts_key
 from secure_fin_agent.orchestrator.states import InvalidTransition, State, check
 from secure_fin_agent.orchestrator.store import MAX_WATCH_RETRIES, Conflict, IncidentStore, _history
@@ -63,17 +64,27 @@ class Decision(BaseModel):
     note: Annotated[str, StringConstraints(max_length=1000)] = ""
 
 
-class ButtonAction(BaseModel):
-    """메신저 버튼 (Day 12). n8n이 Mattermost 콜백을 옮긴다.
+MM_CALLBACK_PATH = re.compile(r"/incidents/[0-9a-f]{12}/mattermost")
 
-    누른 사람은 Mattermost 사용자 id로 판정한다. 사용자 이름은 계정 설정에서 바꿀 수 있어서, 이름으로 비교하면
-    검증 후 이름을 바꾸고 승인하는 것으로 '검증자 ≠ 승인자'를 우회할 수 있었다 (Day 12 검토). 이름은 이력 메모에 표시용으로만 남긴다.
-    """
+class ButtonContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]
     action: Literal["verify", "approve", "reject"]
-    actor_id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9]{26}$")]
-    actor_name: Short
-    token: Annotated[str, StringConstraints(max_length=128)]
+    token: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class MattermostAction(BaseModel):
+    """Mattermost 버튼 콜백 (Day 19: Mattermost가 내부망에서 접수 API로 바로 보낸다. n8n을 거치지 않음).
+
+    누른 사람은 Mattermost 서버가 채운 사용자 id로 판정한다. 사용자 이름은 계정 설정에서 바꿀 수 있어서, 이름으로 비교하면
+    검증 후 이름을 바꾸고 승인하는 것으로 '검증자 ≠ 승인자'를 우회할 수 있었다 (Day 12 검토). 이름은 이력 메모에 표시용으로만 남긴다.
+    Mattermost는 채널·팀 등 다른 필드도 보내므로 모르는 필드는 버린다.
+    """
+    model_config = ConfigDict(extra="ignore")
+    user_id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9]{26}$")]
+    user_name: Short
+    post_id: Annotated[str, StringConstraints(pattern=r"^[a-z0-9]{26}$")]
+    context: ButtonContext
 
 
 def create_app(client: redis.Redis | None = None, token: str | None = None,
@@ -105,7 +116,11 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
         if audit is not None and not (v := audit.seal(incident_id)).ok:   # 봉인 거부는 변조 신호 → 로그로 남긴다 (반영은 full_check가 막음)
             log.warning("감사 봉인 거부 %s: %s", incident_id, v.reason)
 
-    def auth(authorization: Annotated[str, Header()] = "") -> None:
+    def auth(request: Request, authorization: Annotated[str, Header()] = "") -> None:
+        # Day 19: Mattermost 버튼 콜백만 API 토큰 없이 받는다 (Mattermost는 콜백에 헤더를 넣을 수 없다).
+        # 대신 버튼 토큰(장애·상태에 묶인 HMAC)과 역할을 확인한다. 이 경로는 호스트 포트가 없어 내부망(Mattermost)에서만 닿는다
+        if request.method == "POST" and MM_CALLBACK_PATH.fullmatch(request.url.path):
+            return
         if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
             raise HTTPException(401, "인증 필요")
 
@@ -205,8 +220,7 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
         seal(incident_id)
         return store.get(incident_id) or incident
 
-    @app.post("/incidents/{incident_id}/action")
-    def button(incident_id: IncidentId, body: ButtonAction):
+    def decide(incident_id: str, action: str, button_token: str, actor_id: str, actor_name: str) -> dict:
         """버튼 하나 = 지금 단계의 결정 하나. 토큰은 (장애, 지금 상태)에 묶여 있다 (action_token.py)."""
         if len(action_secret) < action_token.MIN_SECRET:
             raise HTTPException(503, "버튼 처리 꺼짐 (ACTION_SECRET 없음)")
@@ -215,23 +229,36 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
         state = store.state(incident_id)
         if state is None:
             raise HTTPException(404, "장애 없음")
-        if not action_token.verify(action_secret, incident_id, state.value, body.token):
+        if not action_token.verify(action_secret, incident_id, state.value, button_token):
             raise HTTPException(403, "버튼이 지금 단계의 것이 아님 (이미 처리됐거나 위조)")
-        if body.actor_id not in allowed[body.action]:
-            raise HTTPException(403, f"{body.action} 권한 없음 (등록된 {'검증자' if body.action == 'verify' else '승인자' if body.action == 'approve' else '검증자·승인자'}만)")
-        decision = Decision(actor=f"mattermost:{body.actor_id}", note=f"메신저 버튼 ({body.actor_name})")
-        if body.action == "reject":
+        if actor_id not in allowed[action]:
+            raise HTTPException(403, f"{action} 권한 없음 (등록된 {'검증자' if action == 'verify' else '승인자' if action == 'approve' else '검증자·승인자'}만)")
+        decision = Decision(actor=f"mattermost:{actor_id}", note=f"메신저 버튼 ({actor_name})")
+        if action == "reject":
             incident = move_from(incident_id, state, State.REJECTED, decision)
-        elif body.action == "verify" and state == State.AWAITING_VERIFICATION:
+        elif action == "verify" and state == State.AWAITING_VERIFICATION:
             incident = move_from(incident_id, state, State.AWAITING_APPROVAL, decision)
-        elif body.action == "approve" and state == State.AWAITING_APPROVAL:
+        elif action == "approve" and state == State.AWAITING_APPROVAL:
             incident = approve_as(incident_id, decision, expected=state)
         else:
-            raise HTTPException(409, f"{state.value} 단계에서 {body.action} 불가")
+            raise HTTPException(409, f"{state.value} 단계에서 {action} 불가")
         seal(incident_id)
-        if incident["state"] == State.AWAITING_APPROVAL.value:  # 다음 단계(승인) 버튼용
-            incident["next_token"] = action_token.sign(action_secret, incident_id, incident["state"])
-        return incident
+        return store.get(incident_id) or incident
+
+    @app.post("/incidents/{incident_id}/mattermost")
+    def mattermost_button(incident_id: IncidentId, body: MattermostAction):
+        """Mattermost 버튼 콜백 → 결정 → 같은 메시지를 다음 단계 버튼으로 갱신 (n8n action_response.js를 옮김).
+        Mattermost는 200일 때만 응답을 쓴다 → 실패도 200 + 누른 사람에게만 보이는 문구(ephemeral_text). sfa_*는 기록·시험용."""
+        if body.context.id != incident_id:
+            return {"ephemeral_text": "처리 안 됨 (400): 버튼과 주소의 장애 id가 다름", "sfa_status": 400}
+        try:
+            incident = decide(incident_id, body.context.action, body.context.token, body.user_id, body.user_name)
+        except HTTPException as e:
+            return {"ephemeral_text": f"처리 안 됨 ({e.status_code}): {e.detail}", "sfa_status": e.status_code, "sfa_detail": e.detail}
+        next_token = (action_token.sign(action_secret, incident_id, incident["state"])
+                      if incident["state"] == State.AWAITING_APPROVAL.value else None)
+        return {**mm_message.update(mm_message.message(incident, action_secret), incident, next_token),
+                "sfa_status": 200, "sfa_state": incident["state"], "sfa_next_token": next_token}
 
     return app
 

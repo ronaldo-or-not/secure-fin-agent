@@ -55,8 +55,32 @@ def awaiting_verification(api, r) -> str:
     return incident_id
 
 
+
+class _MMResponse:
+    """Mattermost 콜백 응답을 예전 /action 응답처럼 읽는다 (상태 코드 = sfa_status)."""
+
+    def __init__(self, resp):
+        self.raw = resp
+        self._b = resp.json() if resp.status_code == 200 else {"sfa_status": resp.status_code}
+        self.status_code = self._b.get("sfa_status", resp.status_code)
+
+    def json(self):
+        out = {"state": self._b.get("sfa_state"), "detail": self._b.get("sfa_detail"), "update": self._b.get("update"),
+               "ephemeral_text": self._b.get("ephemeral_text")}
+        if self._b.get("sfa_next_token"):
+            out["next_token"] = self._b["sfa_next_token"]
+        return out
+
+
+def mm_post(api, url, json, headers=None):
+    """Day 19: 버튼은 Mattermost가 접수 API로 직접 보낸다 (API 토큰 없음, Mattermost 콜백 형식)."""
+    iid = url.split("/")[2]
+    body = {"user_id": json["actor_id"], "user_name": json["actor_name"], "post_id": "p" * 26,
+            "channel_id": "c" * 26, "context": {"id": iid, "action": json["action"], "token": json["token"]}}
+    return _MMResponse(api.post(url.replace("/action", "/mattermost"), json=body))
+
 def press(api, incident_id, action, who, token):
-    return api.post(f"/incidents/{incident_id}/action", json={"action": action, **who, "token": token})
+    return mm_post(api, f"/incidents/{incident_id}/action", json={"action": action, **who, "token": token})
 
 
 def approved(api, r) -> str:

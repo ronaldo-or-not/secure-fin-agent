@@ -92,6 +92,11 @@ def run_tests(workspace: Path, selectors: list[str] | None = None, backend: str 
     """junit=True면 pytest --junitxml로 테스트 개수를 따로 센다 (채점 v2: 요약 줄 글자 대신 구조화된 개수).
     결과 파일은 작업 공간 밖의 새 임시 폴더에 쓰고, bwrap에서는 그 폴더만 쓰기 가능으로 붙인다.
     한계: 테스트되는 코드도 같은 프로세스라 그 파일을 쓸 수 있다 (실수로 생기는 오판을 막는 장치이지 위조 방지가 아니다)."""
+    broker = os.environ.get("SFA_SANDBOX_BROKER")
+    if broker and backend == "bwrap" and junit in (True, False):
+        # Day 19: 실행기가 bwrap 안에 있으면 bwrap을 다시 만들 수 없다 → 바깥의 테스트 실행 대리에 맡긴다 (sandbox_broker.py)
+        from secure_fin_agent.mcp_server.sandbox_broker import client_run
+        return client_run(broker, Path(workspace), selectors, timeout, bool(junit))
     if junit is True:
         import tempfile
 

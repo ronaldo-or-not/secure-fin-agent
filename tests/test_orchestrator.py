@@ -190,8 +190,10 @@ def test_rejected_is_final(r):
 def test_unknown_incident_404(client, r):
     assert client.get("/incidents/0123456789ab").status_code == 404
     with_buttons = TestClient(create_app(r, token=TOKEN, action_secret="s" * 40, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}), headers=AUTH)   # 버튼 처리 켠 상태에서 404
-    assert with_buttons.post("/incidents/0123456789ab/action", json={"action": "verify", "actor_id": "a" * 26,
-                                                                      "actor_name": "kim", "token": "x"}).status_code == 404
+    r = with_buttons.post("/incidents/0123456789ab/mattermost", json={
+        "user_id": "a" * 26, "user_name": "kim", "post_id": "p" * 26,
+        "context": {"id": "0123456789ab", "action": "verify", "token": "0" * 64}})
+    assert r.status_code == 200 and r.json()["sfa_status"] == 404     # Mattermost는 200일 때만 응답을 쓴다
 
 
 def test_transition_table_has_no_shortcut_to_deploy():

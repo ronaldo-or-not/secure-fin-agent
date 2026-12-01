@@ -3,7 +3,7 @@
 
 1. Mattermost: 관리자(첫 사용자) → 팀 fin-ops → 채널 incidents → 봇 sfa-agent와 토큰,
    시연용 사람 계정 verifier1(검증자)·approver1(승인자) (Day 12)
-2. n8n: 소유자 계정 → 자격 증명(암호화 저장: 봇 토큰, 접수 API 토큰, 웹훅 토큰 2개) → n8n/workflows/*.json 가져오기·활성화.
+2. n8n: 소유자 계정 → 자격 증명(암호화 저장: 접수 API 토큰, 알림 웹훅 토큰. Day 19부터 봇 토큰 없음) → n8n/workflows/*.json 가져오기·활성화.
    이 저장소에 없는 흐름(Day 8 시연 흐름 등)은 비활성화한다
 
 봇 토큰·채널 ID는 .env.pipeline에 추가한다 (권한 600). 흐름 파일(git)에는 자격 증명 참조만 남는다.
@@ -94,11 +94,17 @@ def mattermost(env: dict) -> tuple[str, str]:
         bot = {"id": bot["user_id"]}
     call("POST", f"{MM}/teams/{team['id']}/members", {"team_id": team["id"], "user_id": bot["id"]}, token=token)
     call("POST", f"{MM}/channels/{channel['id']}/members", {"user_id": bot["id"]}, token=token)
-    if not load_env().get("MM_BOT_TOKEN"):
-        status, tok, _ = call("POST", f"{MM}/users/{bot['id']}/tokens", {"description": "n8n"}, token=token)
+    # Day 19: 봇 토큰은 실행기만 쓴다. Day 12~18에는 n8n 자격 증명에 있었으므로 한 번 새로 발급하고 옛 토큰을 모두 폐기한다
+    if not load_env().get("MM_BOT_TOKEN") or not load_env().get("MM_BOT_TOKEN_DAY19"):
+        status, old, _ = call("GET", f"{MM}/users/{bot['id']}/tokens", token=token)
+        for t in (old if status == 200 and isinstance(old, list) else []):
+            call("POST", f"{MM}/users/tokens/revoke", {"token_id": t["id"]}, token=token)
+        status, tok, _ = call("POST", f"{MM}/users/{bot['id']}/tokens", {"description": "runner (Day 19)"}, token=token)
         if status != 200:
             sys.exit(f"봇 토큰 생성 실패 ({status}): {tok}")
         save_env("MM_BOT_TOKEN", tok["token"])
+        save_env("MM_BOT_TOKEN_DAY19", "1")
+        print(f"봇 토큰 새로 발급, 옛 토큰 {len(old) if isinstance(old, list) else 0}개 폐기")
     save_env("MM_CHANNEL_ID", channel["id"])
     print("봇 sfa-agent: 팀·채널 가입, 토큰 저장 (.env.pipeline)")
 
@@ -148,10 +154,12 @@ def n8n(env: dict, channel_id: str, bot_token: str) -> None:
     def header(cred_id: str, name: str, header_name: str, value: str) -> dict:
         return {"id": cred_id, "name": name, "type": "httpHeaderAuth", "data": {"name": header_name, "value": value}}
 
-    cred = [header("mmBotToken", "Mattermost 봇 토큰", "Authorization", f"Bearer {bot_token}"),
-            header("sfaApiToken", "접수 API 토큰", "Authorization", f"Bearer {env['API_TOKEN']}"),
+    # Day 19: n8n은 알림 접수만 한다 → 봇 토큰·결과 웹훅 토큰을 주지 않는다. 예전에 넣은 값은 같은 id로 덮어 무효 값으로 바꾼다
+    # (n8n 자격 증명 저장소에 실제 봇 토큰이 남지 않게. 봇 토큰 자체도 mattermost()에서 새로 발급하고 옛 것은 폐기)
+    cred = [header("sfaApiToken", "접수 API 토큰", "Authorization", f"Bearer {env['API_TOKEN']}"),
             header("alertWebhookAuth", "알림 웹훅 토큰", "X-SFA-Token", env["ALERT_WEBHOOK_TOKEN"]),
-            header("resultWebhookAuth", "결과 웹훅 토큰", "X-SFA-Token", env["RESULT_WEBHOOK_TOKEN"])]
+            header("mmBotToken", "(Day 19 폐기) Mattermost 봇 토큰", "Authorization", "revoked"),
+            header("resultWebhookAuth", "(Day 19 폐기) 결과 웹훅 토큰", "X-SFA-Token", "revoked")]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(cred, f)
         tmp = f.name

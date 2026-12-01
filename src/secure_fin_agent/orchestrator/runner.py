@@ -1,11 +1,11 @@
-"""[서버] Agent 워커 실행기 (Day 12). 큐에서 장애를 꺼내 Agent로 처리하고, 결과를 n8n에 알린다.
+"""[서버] Agent 워커 실행기 (Day 12). 큐에서 장애를 꺼내 Agent로 처리하고, 결과를 Mattermost에 올린다 (Day 19부터 직접).
 
     python -m secure_fin_agent.orchestrator.runner [--name worker-1] [--once]
 
 환경 변수 (.env.pipeline에서 읽는다. 명령줄에 비밀값을 넣지 않는다)
-- REDIS_URL 대신 REDIS_PASSWORD + 프록시 포트(127.0.0.1:11530)
+- REDIS_RUNNER_PASSWORD: Redis 실행기 계정 (Day 19 ACL) + 프록시 포트(127.0.0.1:11530)
 - ACTION_SECRET: 버튼 토큰 발급 (action_token.py)
-- RESULT_WEBHOOK_TOKEN: n8n 결과 알림 웹훅의 헤더 인증
+- MM_BOT_TOKEN·MM_CHANNEL_ID: 결과 메시지를 봇으로 직접 올린다 (Day 19. n8n은 버튼 토큰을 보지 못한다)
 - AUDIT_SECRET: 감사 로그 봉인 (audit.py, Day 13). 실행기는 앵커를 남기지 않는다 (앵커는 접수 API 볼륨)
 
 알림은 처리 함수 안에서 보내지 않는다: 처리 함수가 끝난 뒤에 워커가 상태를 바꾸므로, 그 전에 알리면 버튼을 누를 때 아직 '분석 중'이다.
@@ -13,19 +13,21 @@
 
 알림은 '적어도 한 번'이다: 보낸 뒤에 표시(notified_상태)를 남긴다. 처음에는 표시를 먼저 남기고 보냈는데, 그 사이 실행기가 죽으면
 표시만 남아 영영 다시 보내지 않았다 (Day 12 검토). 지금은 보낸 직후 죽으면 다음 시작 때 한 번 더 보낼 수 있다 (중복 메시지 < 누락).
-n8n 결과 웹훅은 메신저 게시가 끝난 뒤 응답한다 (게시 실패 = 알림 실패).
+Mattermost 게시 요청이 실패하면 알림 실패로 둔다 (표시를 남기지 않아 다음 시작 때 다시 보냄).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import os
 import time
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from secure_fin_agent.orchestrator import action_token
+from secure_fin_agent.orchestrator import mm_message
+from secure_fin_agent.orchestrator.mm_message import message
 from secure_fin_agent.orchestrator.states import State
 from secure_fin_agent.orchestrator.store import IncidentStore
 
@@ -33,21 +35,6 @@ log = logging.getLogger(__name__)
 
 NOTIFY_STATES = frozenset({State.AWAITING_VERIFICATION, State.FAILED})
 Send = Callable[[dict], None]
-
-
-def message(incident: dict, secret: str) -> dict:
-    """n8n에 보내는 결과 (n8n이 메신저 메시지와 버튼으로 바꾼다)."""
-    p, result = incident["payload"], dict(incident.get("result") or {})
-    if incident["state"] == State.FAILED.value and not result.get("stop_reason"):
-        # 워커 시도 상한 초과처럼 결과 없이 실패한 경우: 이력의 마지막 '실패' 전이 메모를 사유로 (Day 12 검토: "사유 없음"으로 표시됨)
-        result["stop_reason"] = next((h["note"] for h in reversed(incident.get("history", [])) if h.get("to") == "failed"),
-                                     None)
-    out = {"id": incident["id"], "state": incident["state"], "service": p.get("service"),
-           "endpoint": p.get("endpoint"), "severity": p.get("severity"), "message": p.get("message"),
-           "team": (p.get("details") or {}).get("team"), "duplicates": incident.get("duplicates", 0), "result": result}
-    if incident["state"] == State.AWAITING_VERIFICATION.value:
-        out["token"] = action_token.sign(secret, incident["id"], incident["state"])
-    return out
 
 
 def notify(store: IncidentStore, incident_id: str, send: Send, secret: str) -> bool:
@@ -67,6 +54,18 @@ def notify(store: IncidentStore, incident_id: str, send: Send, secret: str) -> b
     store.r.hset(f"incident:{incident_id}", flag, 1)
     store.note(incident_id, "runner", "결과 알림 보냄")
     return True
+
+
+def mattermost_sender(base_url: str, bot_token: str, channel_id: str) -> Send:
+    """Day 19: 결과 메시지를 Mattermost에 직접 올린다 (n8n을 거치지 않음 → n8n은 버튼 토큰을 보지 못한다)."""
+    def send(body: dict) -> None:
+        req = urllib.request.Request(f"{base_url}/api/v4/posts", data=json.dumps(mm_message.post(body, channel_id),
+                                     ensure_ascii=False).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {bot_token}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            r.read()
+
+    return send
 
 
 def webhook_sender(url: str, token: str) -> Send:
@@ -92,8 +91,6 @@ def pending_notifications(store: IncidentStore) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import os
-
     import redis
 
     from secure_fin_agent.config import PROJECT_ROOT, load_settings
@@ -110,20 +107,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", default="worker-1")
     p.add_argument("--once", action="store_true", help="장애 하나만 처리하고 끝냄")
     p.add_argument("--resend", action="store_true", help="보내지 못한 알림만 다시 보내고 끝냄")
-    p.add_argument("--webhook", default="http://127.0.0.1:11510/webhook/incident-result")
+    p.add_argument("--mattermost", default="http://127.0.0.1:11520", help="Mattermost 주소 (봇이 결과 메시지를 직접 올림, Day 19)")
     p.add_argument("--deployed", type=Path, help="Day 14: 운영 배포 저장소 (작업 공간 = 그 HEAD 복제). 없으면 details.scenario 시연")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     # 필요한 키만 남긴다 (배포 토큰 등은 메모리에 두지 않음). 단 같은 파일·같은 OS 사용자라 파일 자체는 읽을 수 있다 (한계, Day 13)
-    wanted = ("REDIS_RUNNER_PASSWORD", "ACTION_SECRET", "RESULT_WEBHOOK_TOKEN", "AUDIT_SECRET")
-    env = {k: v for k, v in (line.split("=", 1) for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines()
+    wanted = ("REDIS_RUNNER_PASSWORD", "ACTION_SECRET", "AUDIT_SECRET", "MM_BOT_TOKEN", "MM_CHANNEL_ID")
+    # Day 19: SFA_ENV_FILE이 있으면 그 파일만 읽는다 (scripts/run_runner_isolated.sh가 실행기용 키만 담은 파일을 붙이고
+    # .env.pipeline은 샌드박스 안에서 빈 파일로 가린다)
+    env_file = Path(os.environ.get("SFA_ENV_FILE") or PROJECT_ROOT / ".env.pipeline")
+    env = {k: v for k, v in (line.split("=", 1) for line in env_file.read_text().splitlines()
                              if "=" in line) if k in wanted}
     client = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")),
                          username="runner", password=env["REDIS_RUNNER_PASSWORD"], decode_responses=True)  # Day 19 ACL
     store = IncidentStore(client)
     secret = env["ACTION_SECRET"]
-    send = webhook_sender(args.webhook, env["RESULT_WEBHOOK_TOKEN"])
+    send = mattermost_sender(args.mattermost, env["MM_BOT_TOKEN"], env["MM_CHANNEL_ID"])
     audit = AuditLog(client, env["AUDIT_SECRET"])
     for incident_id in pending_notifications(store):   # 시작할 때 못 보낸 알림부터
         log.info("다시 알림 %s: %s, 감사 %s", incident_id, notify(store, incident_id, send, secret),

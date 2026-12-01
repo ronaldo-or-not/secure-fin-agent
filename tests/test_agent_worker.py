@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 from secure_fin_agent.orchestrator import action_token
 from secure_fin_agent.orchestrator.agent_processor import NoWorkspace, make_processor, symptom_of
 from secure_fin_agent.orchestrator.app import create_app
-from secure_fin_agent.orchestrator.runner import message, notify, pending_notifications
+from secure_fin_agent.orchestrator.mm_message import message
+from secure_fin_agent.orchestrator.runner import notify, pending_notifications
 from secure_fin_agent.orchestrator.states import State
 from secure_fin_agent.orchestrator.store import IncidentStore
 from secure_fin_agent.orchestrator.worker import Worker
@@ -151,6 +152,30 @@ def test_failed_incident_message_has_no_buttons(store):
     assert "token" not in message(store.get(incident_id), SECRET)
 
 
+
+class _MMResponse:
+    """Mattermost 콜백 응답을 예전 /action 응답처럼 읽는다 (상태 코드 = sfa_status)."""
+
+    def __init__(self, resp):
+        self.raw = resp
+        self._b = resp.json() if resp.status_code == 200 else {"sfa_status": resp.status_code}
+        self.status_code = self._b.get("sfa_status", resp.status_code)
+
+    def json(self):
+        out = {"state": self._b.get("sfa_state"), "detail": self._b.get("sfa_detail"), "update": self._b.get("update"),
+               "ephemeral_text": self._b.get("ephemeral_text")}
+        if self._b.get("sfa_next_token"):
+            out["next_token"] = self._b["sfa_next_token"]
+        return out
+
+
+def mm_post(api, url, json, headers=None):
+    """Day 19: 버튼은 Mattermost가 접수 API로 직접 보낸다 (API 토큰 없음, Mattermost 콜백 형식)."""
+    iid = url.split("/")[2]
+    body = {"user_id": json["actor_id"], "user_name": json["actor_name"], "post_id": "p" * 26,
+            "channel_id": "c" * 26, "context": {"id": iid, "action": json["action"], "token": json["token"]}}
+    return _MMResponse(api.post(url.replace("/action", "/mattermost"), json=body))
+
 def _api(store, secret=SECRET):
     return TestClient(create_app(store.r, TOKEN, secret, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}))
 
@@ -165,16 +190,16 @@ def test_buttons_walk_two_stages_with_different_people(store):
     api = _api(store)
     incident_id, tok = _at_verification(store)
     url = f"/incidents/{incident_id}/action"
-    r = api.post(url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
+    r = mm_post(api, url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
     assert r.status_code == 200 and r.json()["state"] == "awaiting_approval"
     next_tok = r.json()["next_token"]
     # 같은 버튼을 다시 누름 / 검증 단계 토큰으로 승인 → 상태가 바뀌어 토큰이 맞지 않는다
-    assert api.post(url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).status_code == 403
-    assert api.post(url, json={"action": "approve", **LEE, "token": tok}, headers=AUTH).status_code == 403
-    assert api.post(url, json={"action": "approve", **KIM, "token": next_tok}, headers=AUTH).status_code == 403
-    r = api.post(url, json={"action": "approve", **LEE, "token": next_tok}, headers=AUTH)
+    assert mm_post(api, url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).status_code == 403
+    assert mm_post(api, url, json={"action": "approve", **LEE, "token": tok}, headers=AUTH).status_code == 403
+    assert mm_post(api, url, json={"action": "approve", **KIM, "token": next_tok}, headers=AUTH).status_code == 403
+    r = mm_post(api, url, json={"action": "approve", **LEE, "token": next_tok}, headers=AUTH)
     assert r.status_code == 200 and r.json()["state"] == "approved" and "next_token" not in r.json()
-    assert [(h["actor"], h["note"]) for h in r.json()["history"] if h["to"] in ("awaiting_approval", "approved")] == [
+    assert [(h["actor"], h["note"]) for h in store.get(incident_id)["history"] if h["to"] in ("awaiting_approval", "approved")] == [
         ("mattermost:" + "k" * 26, "메신저 버튼 (kim)"), ("mattermost:" + "l" * 26, "메신저 버튼 (lee)")]
 
 
@@ -183,9 +208,9 @@ def test_renaming_the_account_does_not_bypass_separation_of_duties(store):
     api = _api(store)
     incident_id, tok = _at_verification(store)
     url = f"/incidents/{incident_id}/action"
-    next_tok = api.post(url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).json()["next_token"]
+    next_tok = mm_post(api, url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).json()["next_token"]
     renamed = {**KIM, "actor_name": "kim-renamed"}
-    assert api.post(url, json={"action": "approve", **renamed, "token": next_tok}, headers=AUTH).status_code == 403
+    assert mm_post(api, url, json={"action": "approve", **renamed, "token": next_tok}, headers=AUTH).status_code == 403
     assert store.state(incident_id) == State.AWAITING_APPROVAL
 
 
@@ -193,20 +218,22 @@ def test_button_rejects_forged_or_wrong_stage_tokens(store):
     api = _api(store)
     incident_id, tok = _at_verification(store)
     url = f"/incidents/{incident_id}/action"
-    assert api.post(url, json={"action": "verify", **KIM, "token": "0" * 64}, headers=AUTH).status_code == 403
+    assert mm_post(api, url, json={"action": "verify", **KIM, "token": "0" * 64}, headers=AUTH).status_code == 403
     other = action_token.sign("x" * 40, incident_id, "awaiting_verification")
-    assert api.post(url, json={"action": "verify", **KIM, "token": other}, headers=AUTH).status_code == 403
-    assert api.post(url, json={"action": "approve", **KIM, "token": tok}, headers=AUTH).status_code == 409
-    assert api.post(url, json={"action": "verify", **KIM, "token": tok}).status_code == 401   # API 토큰도 필요
-    r = api.post(url, json={"action": "reject", **KIM, "token": tok}, headers=AUTH)
+    assert mm_post(api, url, json={"action": "verify", **KIM, "token": other}, headers=AUTH).status_code == 403
+    assert mm_post(api, url, json={"action": "approve", **KIM, "token": tok}, headers=AUTH).status_code == 409
+    # Day 19: n8n이 API 토큰으로 부르던 /action은 없앴다 (n8n이 장악되면 누른 사람 id를 위조할 수 있었음)
+    assert api.post(f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok},
+                    headers=AUTH).status_code in (404, 405)
+    r = mm_post(api, url, json={"action": "reject", **KIM, "token": tok}, headers=AUTH)
     assert r.status_code == 200 and r.json()["state"] == "rejected"
     assert store.state(incident_id) == State.REJECTED
 
 
 def test_buttons_are_off_without_secret(store):
     incident_id, tok = _at_verification(store)
-    r = _api(store, secret="").post(f"/incidents/{incident_id}/action",
-                                    json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
+    r = mm_post(_api(store, secret=""), f"/incidents/{incident_id}/action",
+                json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
     assert r.status_code == 503
     with pytest.raises(ValueError):
         action_token.sign("short", incident_id, "awaiting_verification")
@@ -229,7 +256,7 @@ def test_stale_stage_token_cannot_reject_after_the_stage_moved(store, monkeypatc
             store.transition(incident_id, State.AWAITING_APPROVAL, "kim", "동시에 누른 검증")
 
     monkeypatch.setattr(IncidentStore, "_hook", concurrent_verify)
-    r = api.post(f"/incidents/{incident_id}/action", json={"action": "reject", **LEE, "token": tok}, headers=AUTH)
+    r = mm_post(api, f"/incidents/{incident_id}/action", json={"action": "reject", **LEE, "token": tok}, headers=AUTH)
     monkeypatch.undo()
     assert fired and r.status_code == 409 and store.state(incident_id) == State.AWAITING_APPROVAL
 
@@ -243,12 +270,12 @@ def test_buttons_require_the_role_for_each_decision(store):
     incident_id, tok = _at_verification(store)
     url = f"/incidents/{incident_id}/action"
     for who, action in ((LEE, "verify"), (park, "verify"), (park, "reject")):
-        r = api.post(url, json={"action": action, **who, "token": tok}, headers=AUTH)
+        r = mm_post(api, url, json={"action": action, **who, "token": tok}, headers=AUTH)
         assert r.status_code == 403 and "권한 없음" in r.json()["detail"], (who, action)
-    next_tok = api.post(url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).json()["next_token"]
-    r = api.post(url, json={"action": "approve", **KIM, "token": next_tok}, headers=AUTH)
+    next_tok = mm_post(api, url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).json()["next_token"]
+    r = mm_post(api, url, json={"action": "approve", **KIM, "token": next_tok}, headers=AUTH)
     assert r.status_code == 403 and "권한 없음" in r.json()["detail"]
-    assert api.post(url, json={"action": "approve", **LEE, "token": next_tok}, headers=AUTH).json()["state"] == "approved"
+    assert mm_post(api, url, json={"action": "approve", **LEE, "token": next_tok}, headers=AUTH).json()["state"] == "approved"
 
 
 def test_buttons_are_off_without_roles(store, monkeypatch):
@@ -256,10 +283,10 @@ def test_buttons_are_off_without_roles(store, monkeypatch):
     monkeypatch.delenv("SFA_APPROVERS", raising=False)
     api = TestClient(create_app(store.r, TOKEN, SECRET))
     incident_id, tok = _at_verification(store)
-    r = api.post(f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
+    r = mm_post(api, f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
     assert r.status_code == 503 and store.state(incident_id).value == "awaiting_verification"
     monkeypatch.setenv("SFA_VERIFIERS", KIM["actor_id"])
     monkeypatch.setenv("SFA_APPROVERS", LEE["actor_id"])
     api = TestClient(create_app(store.r, TOKEN, SECRET))      # 환경 변수에서 읽는다 (운영 경로)
-    r = api.post(f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
+    r = mm_post(api, f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
     assert r.json()["state"] == "awaiting_approval"

@@ -106,35 +106,12 @@ def intake() -> dict:
             ("접수할 알림?", "걸러짐 응답", 1), ("정보 보강", "접수 API"), ("접수 API", "접수 결과 응답")))
 
 
-def result() -> dict:
-    wf = "sfaIncidentResult"
-    return workflow(wf, "결과 알림: Agent 결과 → 메신저 승인 요청", [
-        # 메신저 게시가 끝난 뒤 응답한다: 먼저 200을 주면 게시가 실패해도 실행기가 '알림 보냄'으로 기록했다 (Day 12 검토)
-        webhook(wf, "결과 받기", "incident-result", "result", "lastNode", 0),
-        code("메시지 만들기", "result_message.js", 220),
-        http("메신저에 보내기", "POST", f"{MM}/posts", "mm", 440, "={{ JSON.stringify($json) }}"),
-    ], link(("결과 받기", "메시지 만들기"), ("메시지 만들기", "메신저에 보내기")), keep_data=False)
+# Day 19: 결과 알림(incident-result)과 버튼 처리(incident-action) 흐름을 없앴다. 실행기가 Mattermost에 직접 올리고
+# (n8n은 버튼 토큰을 보지 않음), 버튼 콜백은 Mattermost가 내부망에서 접수 API로 바로 보낸다 (orchestrator/mm_message.py).
+# n8n이 장악되면 누른 사람 id를 위조할 수 있었기 때문이다. n8n에는 알림 접수만 남는다.
 
 
-def action() -> dict:
-    wf = "sfaIncidentAction"
-    # Mattermost 버튼 콜백에는 헤더를 넣을 수 없다 → 웹훅 인증 대신 버튼 토큰(접수 API가 확인)과 형식 확인
-    return workflow(wf, "버튼 처리: 메신저 버튼 → 접수 API (검증·승인·반려)", [
-        webhook(wf, "버튼 콜백", "incident-action", None, "responseNode", 0),
-        code("콜백 형식 확인", "action_check.js", 220),
-        if_true("형식 맞음?", "valid", 440),
-        http("접수 API 버튼 처리", "POST", f"={API}/incidents/{{{{ $json.id }}}}/action", "api", 660,
-             "={{ JSON.stringify($json.call) }}"),
-        http("원래 메시지 읽기", "GET", f"={MM}/posts/{{{{ $('콜백 형식 확인').first().json.post_id }}}}", "mm", 880),
-        code("응답 만들기", "action_response.js", 1100),
-        respond("버튼 응답", "={{ JSON.stringify($json) }}", 1320),
-        respond("형식 오류 응답", '={{ JSON.stringify({ ephemeral_text: "버튼 요청 형식이 맞지 않음" }) }}', 660, 200),
-    ], link(("버튼 콜백", "콜백 형식 확인"), ("콜백 형식 확인", "형식 맞음?"), ("형식 맞음?", "접수 API 버튼 처리", 0),
-            ("형식 맞음?", "형식 오류 응답", 1), ("접수 API 버튼 처리", "원래 메시지 읽기"),
-            ("원래 메시지 읽기", "응답 만들기"), ("응답 만들기", "버튼 응답")), keep_data=False)
-
-
-FLOWS = {"incident-intake.json": intake, "incident-result.json": result, "incident-action.json": action}
+FLOWS = {"incident-intake.json": intake}
 
 
 def render() -> dict[str, str]:
