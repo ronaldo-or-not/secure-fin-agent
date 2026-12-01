@@ -223,3 +223,19 @@ def test_exact_citation_comes_first(ws_root, tmp_path):
     assert out["exact_citations"] == ["예시법 제46조의2"]
     assert out["results"][0]["id"] == "예시법 제46조의2" and out["results"][0]["exact_citation"]
     assert idx.search_regulation("예시법 제999조", 3)["exact_citations"] == []  # 없는 조문은 만들어 내지 않음
+
+
+def test_bwrap_hides_docker_socket_dir_and_other_homes(monkeypatch, tmp_path):
+    # Day 18 서버에서 재현: 샌드박스 안 코드가 /var/run/docker.sock에 접속했다 (docker 그룹 = 호스트 root).
+    # /run(= /var/run)과 /home을 tmpfs로 가려야 하고, 가린 뒤에 필요한 경로만 되붙인다 (순서가 중요)
+    from secure_fin_agent.mcp_server import sandbox
+
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
+    monkeypatch.setattr(sandbox.Path, "home", staticmethod(lambda: Path("/home/someone")))
+    cmd = sandbox._bwrap_prefix(tmp_path)
+    pairs = [(cmd[i], cmd[i + 1]) for i in range(len(cmd) - 1)]
+    assert ("--tmpfs", "/run") in pairs and ("--tmpfs", "/home") in pairs
+    assert pairs.index(("--tmpfs", "/home")) < pairs.index(("--tmpfs", "/home/someone"))
+    first_bind = next(i for i, p in enumerate(pairs) if p[0] == "--ro-bind" and p[1] != "/")
+    assert pairs.index(("--tmpfs", "/run")) < first_bind and pairs.index(("--tmpfs", "/home")) < first_bind
+    assert "--unshare-net" in cmd and "--unshare-pid" in cmd

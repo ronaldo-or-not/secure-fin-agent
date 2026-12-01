@@ -53,7 +53,8 @@ def test_no_host_directories_mounted():
 
 def test_secrets_come_from_env_file_not_compose():
     text = (PROJECT_ROOT / "docker" / "compose.pipeline.yaml").read_text(encoding="utf-8")
-    for key in ("MM_DB_PASSWORD", "N8N_ENCRYPTION_KEY", "REDIS_PASSWORD", "API_TOKEN"):
+    for key in ("MM_DB_PASSWORD", "N8N_ENCRYPTION_KEY", "REDIS_PASSWORD", "REDIS_API_PASSWORD", "REDIS_RUNNER_PASSWORD",
+                "REDIS_DEPLOYER_PASSWORD", "API_TOKEN"):
         assert "${" + key in text  # 값이 아니라 변수로만
     assert not re.search(r"PASSWORD:\s*[\"']?[A-Za-z0-9]{8,}", text.replace("${", ""))
 
@@ -63,7 +64,7 @@ def test_no_secret_in_command_line():
     for name, svc in SERVICES.items():
         for part in (svc.get("command") or []) + (svc.get("entrypoint") or []):
             assert "${" not in str(part), f"{name}: 명령줄에 비밀값 변수 ({part})"
-    assert "requirepass ${REDIS_PASSWORD" in COMPOSE["configs"]["redis_conf"]["content"]
+    assert "user ops on >${REDIS_PASSWORD" in COMPOSE["configs"]["redis_conf"]["content"]   # 비밀번호는 설정 파일로
 
 
 def test_api_not_exposed_on_host_and_requires_token():
@@ -158,3 +159,28 @@ def test_server_result_folders_survive_sync():
     for folder in ("data/eval", "data/pipeline"):
         assert f"--filter 'protect {folder}/**'" in sync, folder
         assert f"secure-fin-agent/{folder}/ ./{folder}/" in make, f"fetch-results가 {folder}를 가져와야 함"
+
+
+def _acl_users() -> dict[str, list[str]]:
+    lines = [ln.strip() for ln in COMPOSE["configs"]["redis_conf"]["content"].splitlines() if ln.strip().startswith("user ")]
+    return {ln.split()[1]: ln.split()[2:] for ln in lines}
+
+
+def test_redis_acl_separates_accounts():
+    # Day 19: 기본 계정 끔, 실행기는 영수증을 읽기만, 배포 담당은 읽기만. 각 프로세스는 자기 계정만 쓴다
+    users = _acl_users()
+    assert users["default"] == ["off"] and "requirepass" not in COMPOSE["configs"]["redis_conf"]["content"]
+    runner, deployer, api = users["runner"], users["deployer"], users["api"]
+    assert "%R~receipt:*" in runner and "~receipt:*" not in runner and "~*" not in runner
+    assert all(p.startswith("%R~") for p in deployer if "~" in p) and "+@write" not in deployer and "+@all" not in deployer
+    for u in (runner, deployer, api):
+        assert "-@admin" in u and "-@dangerous" in u and "~*" not in u
+    src = PROJECT_ROOT / "src" / "secure_fin_agent"
+    assert 'username="runner"' in (src / "orchestrator" / "runner.py").read_text(encoding="utf-8")
+    assert 'username="deployer"' in (src / "e2e" / "deployer.py").read_text(encoding="utf-8")
+    assert "redis://api:${REDIS_API_PASSWORD" in COMPOSE["services"]["api"]["environment"]["REDIS_URL"]
+
+
+def test_receipts_live_outside_the_runner_writable_prefix():
+    from secure_fin_agent.orchestrator.audit import receipts_key
+    assert not receipts_key("abc123abc123").startswith("incident:")

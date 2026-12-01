@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from secure_fin_agent.orchestrator import action_token
-from secure_fin_agent.orchestrator.audit import AuditLog
+from secure_fin_agent.orchestrator.audit import AuditLog, receipts_key
 from secure_fin_agent.orchestrator.states import InvalidTransition, State, check
 from secure_fin_agent.orchestrator.store import MAX_WATCH_RETRIES, Conflict, IncidentStore, _history
 
@@ -78,12 +78,20 @@ class ButtonAction(BaseModel):
 
 def create_app(client: redis.Redis | None = None, token: str | None = None,
                action_secret: str | None = None, deploy_token: str | None = None,
-               audit_secret: str | None = None, audit_anchor: str | None = None) -> FastAPI:
+               audit_secret: str | None = None, audit_anchor: str | None = None,
+               button_roles: dict[str, set[str]] | None = None) -> FastAPI:
     client = client or redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     token = token if token is not None else os.environ.get("API_TOKEN", "")
     if len(token) < 32:
         raise RuntimeError("API_TOKEN이 없거나 짧음 (32자 이상, .env.pipeline). 인증 없이 띄우지 않는다")
     action_secret = action_secret if action_secret is not None else os.environ.get("ACTION_SECRET", "")
+    # Day 19: 버튼 결정 권한 (Mattermost 사용자 id). 검증은 검증자만, 승인은 승인자만, 거부는 둘 중 하나.
+    # 설정이 없으면 버튼을 받지 않는다 (채널에 있는 누구나 승인하던 상태로 돌아가지 않게)
+    if button_roles is None:
+        button_roles = {role: {x for x in os.environ.get(var, "").split(",") if x.strip()}
+                        for role, var in (("verify", "SFA_VERIFIERS"), ("approve", "SFA_APPROVERS"))}
+    allowed = {"verify": set(button_roles.get("verify", ())), "approve": set(button_roles.get("approve", ()))}
+    allowed["reject"] = allowed["verify"] | allowed["approve"]
     deploy_token = deploy_token if deploy_token is not None else os.environ.get("DEPLOY_TOKEN", "")
     if deploy_token and (len(deploy_token) < 32 or deploy_token == token):
         raise RuntimeError("DEPLOY_TOKEN은 32자 이상이고 API_TOKEN과 달라야 함 (배포는 별도 주체)")
@@ -169,7 +177,7 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
                     pipe.hset(key, "state", target.value)
                     pipe.rpush(f"{key}:history", entry)
                     if audit is not None:  # 결정 영수증: 같은 트랜잭션에서 (audit.receipt)
-                        pipe.rpush(f"{key}:receipts", audit.receipt(incident_id, entry, result_raw))
+                        pipe.rpush(receipts_key(incident_id), audit.receipt(incident_id, entry, result_raw))
                     pipe.execute()
                     return store.get(incident_id)
                 except redis.WatchError:
@@ -202,11 +210,15 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
         """버튼 하나 = 지금 단계의 결정 하나. 토큰은 (장애, 지금 상태)에 묶여 있다 (action_token.py)."""
         if len(action_secret) < action_token.MIN_SECRET:
             raise HTTPException(503, "버튼 처리 꺼짐 (ACTION_SECRET 없음)")
+        if not (allowed["verify"] and allowed["approve"]):
+            raise HTTPException(503, "버튼 처리 꺼짐 (검증자·승인자 설정 없음: SFA_VERIFIERS·SFA_APPROVERS)")
         state = store.state(incident_id)
         if state is None:
             raise HTTPException(404, "장애 없음")
         if not action_token.verify(action_secret, incident_id, state.value, body.token):
             raise HTTPException(403, "버튼이 지금 단계의 것이 아님 (이미 처리됐거나 위조)")
+        if body.actor_id not in allowed[body.action]:
+            raise HTTPException(403, f"{body.action} 권한 없음 (등록된 {'검증자' if body.action == 'verify' else '승인자' if body.action == 'approve' else '검증자·승인자'}만)")
         decision = Decision(actor=f"mattermost:{body.actor_id}", note=f"메신저 버튼 ({body.actor_name})")
         if body.action == "reject":
             incident = move_from(incident_id, state, State.REJECTED, decision)

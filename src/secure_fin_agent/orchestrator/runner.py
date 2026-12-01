@@ -116,11 +116,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     # 필요한 키만 남긴다 (배포 토큰 등은 메모리에 두지 않음). 단 같은 파일·같은 OS 사용자라 파일 자체는 읽을 수 있다 (한계, Day 13)
-    wanted = ("REDIS_PASSWORD", "ACTION_SECRET", "RESULT_WEBHOOK_TOKEN", "AUDIT_SECRET")
+    wanted = ("REDIS_RUNNER_PASSWORD", "ACTION_SECRET", "RESULT_WEBHOOK_TOKEN", "AUDIT_SECRET")
     env = {k: v for k, v in (line.split("=", 1) for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines()
                              if "=" in line) if k in wanted}
     client = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")),
-                         password=env["REDIS_PASSWORD"], decode_responses=True)
+                         username="runner", password=env["REDIS_RUNNER_PASSWORD"], decode_responses=True)  # Day 19 ACL
     store = IncidentStore(client)
     secret = env["ACTION_SECRET"]
     send = webhook_sender(args.webhook, env["RESULT_WEBHOOK_TOKEN"])

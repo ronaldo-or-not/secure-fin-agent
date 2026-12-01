@@ -57,8 +57,14 @@ def _bwrap_prefix(workspace: Path) -> list[str]:
     home = Path.home()
     keep = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve(), Path(sys.executable).resolve().parent.parent,
             workspace.resolve()}
-    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-           "--unshare-net", "--unshare-pid", "--die-with-parent", "--tmpfs", str(home)]
+    # /run을 가린다: docker 소켓(/run/docker.sock, /var/run은 /run 링크)이 보이면, docker 그룹 계정에서는 샌드박스 안 코드가
+    # 호스트 root 권한을 얻는다. 네트워크 분리(--unshare-net)는 파일로 된 유닉스 소켓을 막지 못한다 (Day 18 서버에서 재현: 접속 성공).
+    # /home도 가린다 (다른 사용자 홈 목록). 자기 홈은 그 위에 다시 tmpfs로 만들고 필요한 경로만 되붙인다
+    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run",
+           "--unshare-net", "--unshare-pid", "--die-with-parent"]
+    if home.is_relative_to("/home"):
+        cmd += ["--tmpfs", "/home"]
+    cmd += ["--tmpfs", str(home)]
     for path in sorted(keep):
         cmd += ["--ro-bind", str(path), str(path)]
     for link, target in _symlinks_on_chain(Path(sys.executable)):

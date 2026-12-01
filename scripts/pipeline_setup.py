@@ -103,7 +103,9 @@ def mattermost(env: dict) -> tuple[str, str]:
     print("봇 sfa-agent: 팀·채널 가입, 토큰 저장 (.env.pipeline)")
 
     # 버튼 시연용 사람 계정: 검증자와 승인자는 다른 사람이어야 한다 (app.py가 같은 이름의 승인을 거부)
-    for username, key in (("verifier1", "MM_VERIFIER_PASSWORD"), ("approver1", "MM_APPROVER_PASSWORD")):
+    # Day 19: 계정의 Mattermost 사용자 id를 역할로 등록한다 (SFA_VERIFIERS·SFA_APPROVERS, 접수 API가 버튼 권한을 확인)
+    for username, key, role in (("verifier1", "MM_VERIFIER_PASSWORD", "SFA_VERIFIERS"),
+                                ("approver1", "MM_APPROVER_PASSWORD", "SFA_APPROVERS")):
         status, user, _ = call("GET", f"{MM}/users/username/{username}", token=token)
         if status != 200:
             status, user, _ = call("POST", f"{MM}/users", {"email": f"{username}@fin-service.invalid",
@@ -112,7 +114,8 @@ def mattermost(env: dict) -> tuple[str, str]:
                 sys.exit(f"{username} 생성 실패 ({status})")
         call("POST", f"{MM}/teams/{team['id']}/members", {"team_id": team["id"], "user_id": user["id"]}, token=token)
         call("POST", f"{MM}/channels/{channel['id']}/members", {"user_id": user["id"]}, token=token)
-        print(f"사람 계정 {username}: 팀·채널 가입")
+        save_env(role, user["id"])
+        print(f"사람 계정 {username}: 팀·채널 가입, 역할 {role} 등록")
     return channel["id"], load_env()["MM_BOT_TOKEN"]
 
 

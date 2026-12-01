@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -25,20 +26,31 @@ from secure_fin_agent.eval.baseline import PILOT
 OUT_DIR = PROJECT_ROOT / "data" / "eval" / "agent" / "exploratory"
 
 
-def build_search(ws: Path, retrieval: str):
+@functools.lru_cache(maxsize=1)
+def _shared_encoder(name: str):
+    from secure_fin_agent.retrieval.embed import sentence_transformer_encoder
+    return sentence_transformer_encoder(name)
+
+
+def build_search(ws: Path, retrieval: str, reuse_encoder: bool = True):
+    """reuse_encoder: 임베딩 모델을 프로세스 안에서 한 번만 올린다 (Day 20). 실행기는 장애마다 이 함수를 불러 모델을 매번 다시 올렸다.
+    모델·가중치가 같으므로 검색 결과는 같다 (tests/test_index_reuse.py). 끄면 예전처럼 매번 올린다 (전후 측정용)."""
     from secure_fin_agent.mcp_server.search import EMBEDDING_MODEL, SearchIndex
 
     encoder = cache = None
+    load_s = 0.0
     if retrieval == "vector":
         from secure_fin_agent.retrieval.embed import EmbeddingCache, sentence_transformer_encoder
 
-        encoder = sentence_transformer_encoder(EMBEDDING_MODEL)
+        t0 = time.perf_counter()
+        encoder = _shared_encoder(EMBEDDING_MODEL) if reuse_encoder else sentence_transformer_encoder(EMBEDDING_MODEL)
+        load_s = time.perf_counter() - t0
         cache = EmbeddingCache(Path(os.environ.get("SFA_EMBED_CACHE", PROJECT_ROOT / "data" / "index" / "embeddings")),
                                EMBEDDING_MODEL, encoder.revision,
                                encoder.max_seq_length)
     t = time.perf_counter()
     index = SearchIndex(ws, PROJECT_ROOT / "knowledge", None, retrieval, encoder, cache=cache)
-    stats = {"seconds": round(time.perf_counter() - t, 2), "retrieval": retrieval}
+    stats = {"seconds": round(time.perf_counter() - t, 2), "retrieval": retrieval, "encoder_seconds": round(load_s, 2)}
     if cache is not None:
         stats.update(cache_hits=cache.hits, cache_misses=cache.misses)  # 마지막 코퍼스(지식베이스) 기준
     return index, stats

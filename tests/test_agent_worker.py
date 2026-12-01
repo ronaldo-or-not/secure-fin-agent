@@ -152,7 +152,7 @@ def test_failed_incident_message_has_no_buttons(store):
 
 
 def _api(store, secret=SECRET):
-    return TestClient(create_app(store.r, TOKEN, secret))
+    return TestClient(create_app(store.r, TOKEN, secret, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}))
 
 
 def _at_verification(store):
@@ -232,3 +232,34 @@ def test_stale_stage_token_cannot_reject_after_the_stage_moved(store, monkeypatc
     r = api.post(f"/incidents/{incident_id}/action", json={"action": "reject", **LEE, "token": tok}, headers=AUTH)
     monkeypatch.undo()
     assert fired and r.status_code == 409 and store.state(incident_id) == State.AWAITING_APPROVAL
+
+
+# ── Day 19: 버튼 결정 권한 (역할) ─────────────────────────────
+
+def test_buttons_require_the_role_for_each_decision(store):
+    # 검증자는 승인 불가, 승인자는 검증 불가, 역할 없는 채널 사용자는 아무 결정도 못 함 (토큰은 유효)
+    park = {"actor_id": "p" * 26, "actor_name": "park"}
+    api = TestClient(create_app(store.r, TOKEN, SECRET, button_roles={"verify": {KIM["actor_id"]}, "approve": {LEE["actor_id"]}}))
+    incident_id, tok = _at_verification(store)
+    url = f"/incidents/{incident_id}/action"
+    for who, action in ((LEE, "verify"), (park, "verify"), (park, "reject")):
+        r = api.post(url, json={"action": action, **who, "token": tok}, headers=AUTH)
+        assert r.status_code == 403 and "권한 없음" in r.json()["detail"], (who, action)
+    next_tok = api.post(url, json={"action": "verify", **KIM, "token": tok}, headers=AUTH).json()["next_token"]
+    r = api.post(url, json={"action": "approve", **KIM, "token": next_tok}, headers=AUTH)
+    assert r.status_code == 403 and "권한 없음" in r.json()["detail"]
+    assert api.post(url, json={"action": "approve", **LEE, "token": next_tok}, headers=AUTH).json()["state"] == "approved"
+
+
+def test_buttons_are_off_without_roles(store, monkeypatch):
+    monkeypatch.delenv("SFA_VERIFIERS", raising=False)
+    monkeypatch.delenv("SFA_APPROVERS", raising=False)
+    api = TestClient(create_app(store.r, TOKEN, SECRET))
+    incident_id, tok = _at_verification(store)
+    r = api.post(f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
+    assert r.status_code == 503 and store.state(incident_id).value == "awaiting_verification"
+    monkeypatch.setenv("SFA_VERIFIERS", KIM["actor_id"])
+    monkeypatch.setenv("SFA_APPROVERS", LEE["actor_id"])
+    api = TestClient(create_app(store.r, TOKEN, SECRET))      # 환경 변수에서 읽는다 (운영 경로)
+    r = api.post(f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
+    assert r.json()["state"] == "awaiting_approval"

@@ -236,9 +236,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--once", action="store_true", help="반영 하나(또는 거부 하나)를 처리하면 끝냄")
     args = p.parse_args(argv)
     password = next(line.split("=", 1)[1] for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines()
-                    if line.startswith("REDIS_PASSWORD="))   # 읽기용 (승인된 장애 찾기). 이 프로세스는 Redis에 쓰지 않는다
-    r = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")), password=password,
-                    decode_responses=True)
+                    if line.startswith("REDIS_DEPLOYER_PASSWORD="))   # 읽기용 (승인된 장애 찾기). Day 19: 읽기 전용 계정
+    r = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")), username="deployer",
+                    password=password, decode_responses=True)
     store = IncidentStore(r)
     args.record.parent.mkdir(parents=True, exist_ok=True)
     import signal

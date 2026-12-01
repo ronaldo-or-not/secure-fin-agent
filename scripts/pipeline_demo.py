@@ -55,7 +55,9 @@ def store():
     import redis
 
     from secure_fin_agent.orchestrator.store import IncidentStore
-    return IncidentStore(redis.Redis(host="127.0.0.1", port=11530, password=env()["REDIS_PASSWORD"], decode_responses=True))
+    # Day 19: 운영자 계정(ops). 가드레일 시연은 Redis를 직접 고쳐 위조를 재현하므로 모든 키 권한이 필요하다
+    return IncidentStore(redis.Redis(host="127.0.0.1", port=11530, username="ops", password=env()["REDIS_PASSWORD"],
+                                     decode_responses=True))
 
 
 def provenance() -> dict:

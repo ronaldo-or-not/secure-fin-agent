@@ -129,19 +129,22 @@ services:
     build:
       context: ..
       dockerfile: docker/orchestrator.Dockerfile
-    image: sfa-orchestrator:day13
+    image: sfa-orchestrator:day19
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
     depends_on: [redis]
     environment:
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_URL: redis://api:${REDIS_API_PASSWORD:?.env.pipeline 필요 (make pipeline-secrets)}@redis:6379/0   # Day 19 ACL 계정
       API_TOKEN: ${API_TOKEN:?.env.pipeline 필요 (make pipeline-secrets)}
       ACTION_SECRET: ${ACTION_SECRET:?.env.pipeline 필요 (make pipeline-secrets)}   # 메신저 버튼 토큰 확인
       # Day 13: 반영은 배포 토큰을 가진 별도 주체만 (n8n·실행기에는 주지 않음), 감사 로그 봉인 키와 앵커(Redis 밖)
       DEPLOY_TOKEN: ${DEPLOY_TOKEN:?.env.pipeline 필요 (make pipeline-secrets)}
       AUDIT_SECRET: ${AUDIT_SECRET:?.env.pipeline 필요 (make pipeline-secrets)}
       AUDIT_ANCHOR: /var/lib/sfa-audit/anchor.jsonl
+      # Day 19: 버튼 결정 권한 (pipeline_setup.py가 .env.pipeline에 등록). 비어 있으면 버튼을 받지 않는다
+      SFA_VERIFIERS: ${SFA_VERIFIERS:-}
+      SFA_APPROVERS: ${SFA_APPROVERS:-}
     volumes:
       - audit_anchor:/var/lib/sfa-audit   # 이름 있는 볼륨 (서버 폴더 아님). read_only 컨테이너에서 여기만 쓴다
     networks: [internal]
@@ -183,9 +186,15 @@ configs:
   redis_conf:
     content: |
       appendonly yes
-      requirepass ${REDIS_PASSWORD:?.env.pipeline 필요}
       maxmemory 256mb
       maxmemory-policy noeviction
+      # Day 19: 계정 분리 (ACL). 기본 계정은 끈다. 실행기는 결정 영수증(receipt:*)을 읽기만, 배포 담당은 장애를 읽기만 한다.
+      # 영수증 위조가 막혀서, 실행기 계정으로 승인 이력을 써도 감사 검사(영수증 대조)가 반영을 거부한다
+      user default off
+      user ops on >${REDIS_PASSWORD:?.env.pipeline 필요} ~* &* +@all
+      user api on >${REDIS_API_PASSWORD:?.env.pipeline 필요} resetchannels ~incident:* ~dedupe:* ~receipt:* ~incidents +@all -@admin -@dangerous
+      user runner on >${REDIS_RUNNER_PASSWORD:?.env.pipeline 필요} resetchannels ~incident:* ~incidents %R~receipt:* +@all -@admin -@dangerous
+      user deployer on >${REDIS_DEPLOYER_PASSWORD:?.env.pipeline 필요} resetchannels %R~incident:* +@read +@connection -@admin -@dangerous
 
 networks:
   internal:

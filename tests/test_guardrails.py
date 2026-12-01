@@ -44,7 +44,7 @@ def anchor(tmp_path):
 @pytest.fixture
 def api(r, anchor):
     app = create_app(r, token=TOKEN, action_secret=SECRET, deploy_token=DEPLOY, audit_secret=AUDIT,
-                     audit_anchor=str(anchor))
+                     audit_anchor=str(anchor), button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}})
     return TestClient(app, headers=AUTH)
 
 
@@ -97,7 +97,7 @@ def test_deploy_token_must_differ_from_api_token(r):
 
 
 def test_deploy_is_off_without_audit_or_deploy_token(r):
-    plain = TestClient(create_app(r, token=TOKEN, action_secret=SECRET), headers=AUTH)
+    plain = TestClient(create_app(r, token=TOKEN, action_secret=SECRET, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}), headers=AUTH)
     incident_id = plain.post("/incidents", json=ALERT).json()["id"]
     assert plain.post(f"/incidents/{incident_id}/deploy", json={"actor": "x"},
                       headers={**AUTH, "X-Deploy-Token": DEPLOY}).status_code == 503

@@ -60,6 +60,12 @@ def _mac(secret: str, incident_id: str, index: int, prev: str, entry: str) -> st
     return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
 
 
+
+def receipts_key(incident_id: str) -> str:
+    """결정 영수증 목록의 키. incident:* 밖에 둔다 (Day 19): Redis ACL에서 실행기 계정은 incident:*에 쓸 수 있지만
+    영수증은 읽기만 해야 한다. 같은 접두어 안에서는 ACL 패턴으로 쓰기만 막을 수 없다."""
+    return f"receipt:{incident_id}"
+
 class AnchorCorrupt(Exception):
     pass
 
@@ -119,7 +125,7 @@ class AuditLog:
         - 결정 전이마다 영수증, 검증자·승인자는 영수증 있는 전이에서만
         """
         entries = self.r.lrange(f"incident:{incident_id}:history", 0, -1)
-        receipts = set(self.r.lrange(f"incident:{incident_id}:receipts", 0, -1))
+        receipts = set(self.r.lrange(receipts_key(incident_id), 0, -1))
         result = self.r.hget(f"incident:{incident_id}", "result")
         verifiers: set[str] = set()
         approvers: set[str] = set()

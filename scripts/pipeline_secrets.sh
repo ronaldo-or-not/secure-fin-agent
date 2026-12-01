@@ -16,7 +16,10 @@ gen() {  # gen 이름 바이트수 [접미사]
 }
 gen MM_DB_PASSWORD 24
 gen N8N_ENCRYPTION_KEY 32
-gen REDIS_PASSWORD 24
+gen REDIS_PASSWORD 24          # Day 19부터 운영자 계정(ops) 비밀번호
+gen REDIS_API_PASSWORD 24      # Day 19: Redis ACL 계정별 비밀번호 (접수 API·실행기·배포 담당)
+gen REDIS_RUNNER_PASSWORD 24
+gen REDIS_DEPLOYER_PASSWORD 24
 gen MM_ADMIN_PASSWORD 16 'Aa1!'
 gen N8N_OWNER_PASSWORD 16 'Aa1'
 gen API_TOKEN 32
