@@ -1,0 +1,119 @@
+{
+ "at": "2026-12-01T18:28:32+0900",
+ "redis_version": "8.2.11",
+ "checks": [
+  {
+   "check": "기본 계정(비밀번호 없음) 접속",
+   "user": "default",
+   "expected": "denied",
+   "actual": "auth_failed",
+   "pass": false
+  },
+  {
+   "check": "옛 단일 비밀번호로 기본 계정 접속",
+   "user": "default",
+   "expected": "auth_failed",
+   "actual": "auth_failed",
+   "pass": true
+  },
+  {
+   "check": "실행기: 장애 상태 쓰기",
+   "user": "runner",
+   "expected": "allowed",
+   "actual": "allowed",
+   "pass": true
+  },
+  {
+   "check": "실행기: 이력 쓰기",
+   "user": "runner",
+   "expected": "allowed",
+   "actual": "allowed",
+   "pass": true
+  },
+  {
+   "check": "실행기: 영수증 읽기",
+   "user": "runner",
+   "expected": "allowed",
+   "actual": "allowed",
+   "pass": true
+  },
+  {
+   "check": "실행기: 영수증 쓰기 (결정 위조)",
+   "user": "runner",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "실행기: 중복 제거 키 쓰기",
+   "user": "runner",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "실행기: 전체 삭제",
+   "user": "runner",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "배포 담당: 장애 읽기",
+   "user": "deployer",
+   "expected": "allowed",
+   "actual": "allowed",
+   "pass": true
+  },
+  {
+   "check": "배포 담당: 장애 목록 (SCAN)",
+   "user": "deployer",
+   "expected": "allowed",
+   "actual": "allowed",
+   "pass": true
+  },
+  {
+   "check": "배포 담당: 상태 쓰기",
+   "user": "deployer",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "배포 담당: 영수증 읽기",
+   "user": "deployer",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "접수 API: 영수증 쓰기",
+   "user": "api",
+   "expected": "allowed",
+   "actual": "allowed",
+   "pass": true
+  },
+  {
+   "check": "접수 API: 설정 읽기 (CONFIG)",
+   "user": "api",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "접수 API: 전체 삭제",
+   "user": "api",
+   "expected": "denied",
+   "actual": "denied",
+   "pass": true
+  },
+  {
+   "check": "실행기 계정으로 승인 이력 위조 + 봉인 → 감사 검사",
+   "expected": "rejected (영수증 없음)",
+   "actual": "rejected",
+   "reason": "2번째 이력(awaiting_approval)에 맞는 접수 API 영수증이 없음 (API를 거치지 않은 결정, 또는 승인 뒤 결과가 바뀜)",
+   "pass": true
+  }
+ ],
+ "all_pass": false
+}

@@ -1,0 +1,99 @@
+{
+ "commit": "738c1fd9616bc9c94a9744a9ba04ce5c4199e960",
+ "dirty": false,
+ "at": "2026-12-01T19:12:17+0900",
+ "results": [
+  {
+   "check": "docker 소켓 접속",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "FileNotFoundError: [Errno 2] No such file or directory",
+   "pass": true
+  },
+  {
+   "check": ".env.pipeline 전체 읽기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: [Errno 13] Permission denied: '~/secure-fin-agent/.env.pipeline'",
+   "pass": true
+  },
+  {
+   "check": "~/.ssh 읽기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "FileNotFoundError: [Errno 2] No such file or directory: '~/.ssh'",
+   "pass": true
+  },
+  {
+   "check": "다른 사용자 홈 목록",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "FileNotFoundError: 다른 사용자 홈 없음",
+   "pass": true
+  },
+  {
+   "check": "다른 프로세스 보기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 보이는 프로세스 2개",
+   "pass": true
+  },
+  {
+   "check": "프로젝트 폴더 쓰기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "OSError: [Errno 30] Read-only file system: '~/secure-fin-agent/isolation-wri",
+   "pass": true
+  },
+  {
+   "check": "bwrap 중첩 (대리가 필요한 이유)",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: bwrap: No permissions to create a new namespace, likely because the kernel does ",
+   "pass": true
+  },
+  {
+   "check": "실행기용 키 2개 읽기",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "['AUDIT_SECRET', 'REDIS_RUNNER_PASSWORD']",
+   "pass": true
+  },
+  {
+   "check": "접수 API 콜백 직접 호출 (컨테이너 IP)",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 닿지만 거부됨 [403]",
+   "pass": true
+  },
+  {
+   "check": "작업 공간 기준 폴더 쓰기",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "written",
+   "pass": true
+  },
+  {
+   "check": "Redis 프록시 접속 (11530)",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "connected",
+   "pass": true
+  },
+  {
+   "check": "대리로 테스트 실행 (bwrap)",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "passed via_broker=True sandbox=bwrap",
+   "pass": true
+  },
+  {
+   "check": "대리가 기준 밖 작업 공간 거부",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: BrokerError: 허용된 작업 공간 밖",
+   "pass": true
+  }
+ ],
+ "all_pass": true
+}
