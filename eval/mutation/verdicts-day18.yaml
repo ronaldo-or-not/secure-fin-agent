@@ -1,0 +1,977 @@
+# 3차(Day 18) 생존 변형 판정. 같은 변형은 2차 판정을 물려받았다 (mutation_guards.inherit).
+# 물려받지 못한 222개는 소스와 diff를 읽고 새로 판정했다 (PENDING이 남으면 판정 테스트가 실패한다).
+run: linux-day18
+inherited_from: linux-after
+reasons:
+  MSG:
+    verdict: untested
+    rule: log_or_message
+    text: 예외·로그·이력 메모의 글자 또는 인자. 사람이 읽는 문구라 일부러 검사하지 않는다
+  PROMPT_TEXT:
+    verdict: untested
+    text: LLM 프롬프트·재현 피드백의 문구. 가짜 LLM으로는 효과를 잴 수 없고, Day 11 실측에서 본다
+  STOP_REASON_TEXT:
+    verdict: untested
+    text: stop_reason 문구(예외 이름·메시지 일부 포함). 사람이 읽는 설명이다
+  ERROR_DETAIL_TEXT:
+    verdict: untested
+    text: IncidentError 메시지에 붙이는 pytest 출력 꼬리·오류 줄. 메시지 글자다
+  CLI_OUTPUT:
+    verdict: untested
+    text: incidents.verify의 화면 출력(✓/✗ 표시). 사람용 CLI 출력이다
+  ENC_UPPER:
+    verdict: equivalent
+    rule: enc_upper
+    text: '"utf-8"과 "UTF-8"은 같은 코덱이다'
+  ENC_LOCALE:
+    verdict: gap
+    rule: enc_locale
+    text: 'encoding 지정을 없애면 로케일 기본 인코딩을 쓴다. Mac과 서버 모두 UTF-8이라 구분되지 않는다 (서버: getpreferredencoding()=UTF-8, LANG=en_US.UTF-8). 로케일이 다른 환경에서는 한글이 깨지는 진짜 버그다'
+  ENSURE_NONE:
+    verdict: equivalent
+    rule: ensure_none
+    text: ensure_ascii=None은 거짓으로 취급되어 False와 같다
+  ENSURE_PROMPT:
+    verdict: gap
+    text: 직전 수정안을 프롬프트에 넣을 때 ensure_ascii가 참이 되면 한글이 \uXXXX로 바뀐다. 테스트의 수정안에 한글이 없어 구분되지 않는다
+  ENSURE_STORAGE:
+    verdict: equivalent
+    text: '저장(Redis·상태 파일·기대값 파일) 후 json.loads로 다시 읽으므로 내용이 같다. 지문 해시는 값이 바뀌지만 같은 버전 안에서는 일관된다. 예외: 짝 없는 서로게이트·디코딩 불가 경로 바이트는 ensure_ascii=False에서만 인코딩 오류가 난다. 접수 API는 그런 JSON을 거부하고(재현), 상태 파일의 root 경로에
+      그런 바이트가 있는 경우는 무시했다'
+  JSON_INDENT:
+    verdict: equivalent
+    text: 기대값 파일의 들여쓰기만 바뀐다. 다시 읽으면 내용이 같다
+  STATE_KEY_DEFAULT:
+    verdict: equivalent
+    text: LangGraph 상태 키의 기본값·초깃값 변형. 키는 gather/invoke에서 항상 들어가거나, 바뀐 값이 이미 같은 값(0·거짓·빈 값)이거나, 읽는 쪽이 참/거짓만 본다
+  COUNT_DEFAULT:
+    verdict: equivalent
+    text: 'agent의 _count는 None·빈 문자열·숫자 없는 문자열을 모두 0으로 센다 (채점기 _count는 None을 받지 못해 grade 쪽 두 개는 TIMEOUT_PATH로 옮김: 테스트 추가 후 잡혀서 확인)'
+  TAIL_ON_PASSED:
+    verdict: equivalent
+    text: '''테스트가 빠졌음'' 분기는 status가 passed일 때만 지나고, passed 결과에는 output_tail이 항상 있다 (처음에 시간 초과 경로로 잘못 넣음: 시간 초과 테스트로도 살아남아 확인)'
+  READ_FILTER:
+    verdict: equivalent
+    text: 읽기 노드는 문자열이 아니거나 fin_service/로 시작하지 않는 이름을 건너뛴다. 바뀐 기본값은 모두 걸러진다
+  LIB_DEFAULT:
+    verdict: equivalent
+    text: 인자를 지운 값이 함수·라이브러리 기본값과 같다 (run_tests 기본 선택자, 검색 개수, hincrby 1, xautoclaim start_id, add_node 이름=함수 이름, 조건부 간선의 경로 목록은 그림용, build_graph 기본값은 run_agent가 덮어씀)
+  CHECK_FALSE:
+    verdict: equivalent
+    text: check=False를 None으로 바꾸거나 지워도 기본값이 False다
+  CHECK_TRUE:
+    verdict: gap
+    text: git 실패를 예외로 만드는 check=True 제거. 정상 환경에서 git이 실패하지 않아 구분되지 않는다
+  ENV_LAYOUT:
+    verdict: equivalent
+    text: PYTHONPATH·PYTHONDONTWRITEBYTECODE 변형. 서비스 폴더를 작업 디렉터리로 pytest를 돌려 지금 구성에서는 fin_service를 그대로 import하고, DONTWRITEBYTECODE는 비어 있지 않은 어떤 값이든 켜진다. 폴더 구조가 바뀌면 다시 볼 것
+  COPY_IGNORE:
+    verdict: equivalent
+    text: 채점·검증 사본의 원본 복사 제외 목록. 사본에서 pytest는 tests/만 모으고, grade는 fin_service/를 작업 공간 것으로 바꾼다. 복사된 캐시는 mtime이 보존되어 유효하다
+  TMP_NAME:
+    verdict: equivalent
+    text: 임시 폴더 안 사본 이름(svc). 이름에 의존하는 곳이 없다
+  SEARCH_IN_PROMPT:
+    verdict: gap
+    text: 검색 결과(코드·지식)를 프롬프트에 넣는 부분. 테스트가 지식 검색 결과를 쓰지 않거나 프롬프트에 검색 결과가 들어갔는지 보지 않아, 결과가 통째로 '(없음)'이 되거나 길이 상한이 바뀌어도 통과한다
+  LOG_TAIL:
+    verdict: gap
+    text: _tail이 끝이 아니라 앞부분 이후를 돌려줘도 통과한다. 테스트의 출력이 LOG_TAIL보다 짧다
+  FEEDBACK_TAIL:
+    verdict: gap
+    text: 실행 실패·테스트 누락·테스트 실패 때 pytest 출력 꼬리를 피드백에서 빼도 통과한다 (출력 꼬리가 다음 프롬프트에 들어가는지 보는 테스트가 없다)
+  SUMMARY_DUP:
+    verdict: untested
+    text: 실패 로그 첫 줄의 요약이 'None' 등으로 바뀐다. 같은 요약 줄이 바로 뒤 pytest 출력 꼬리에 들어 있어 정보는 그대로이고 프롬프트 글자만 달라진다
+  STALE_TEST_RESULT:
+    verdict: gap
+    text: 적용 실패 때 test_result를 None으로 비우지 않으면 앞 시도의 테스트 결과가 남아 승인자에게 보인다
+  REPRO_EMPTY_FEEDBACK:
+    verdict: gap
+    text: 재현 코드가 비었을 때 repro_feedback 키 이름이 바뀌면 '테스트 코드가 비어 있음'이 다음 시도에 전달되지 않는다
+  PROPOSAL_ROOT_CAUSE:
+    verdict: gap
+    text: 결과의 원인을 수정안이 아니라 원인 분석에서 가져와도 통과한다 (두 값이 같은 테스트만 있다)
+  SPLIT_EQ:
+    verdict: equivalent
+    text: '''FAILED <nodeid>''에서 nodeid를 꺼내는 split 변형. nodeid에 공백이 없으면 결과가 같다 (매개변수 id에 공백이 있으면 달라질 수 있음)'
+  REPRO_ERROR_LINE:
+    verdict: gap
+    text: 재현 테스트의 ERROR 줄(수집·픽스처 오류) 처리. ERROR 줄을 만드는 테스트가 없다
+  REMOVE_COMMENTS:
+    verdict: gap
+    text: 숨긴 테스트를 지울 때 위쪽 주석·데코레이터 범위 계산. 경계를 검사하는 테스트가 없다
+  PYTEST_ARGS:
+    verdict: gap
+    text: pytest -rfE를 -rfe로 바꾸면 ERROR 요약 줄이 빠진다. 수집 오류를 만드는 테스트가 없다
+  GRADE_DETAIL:
+    verdict: gap
+    text: 채점 실패 상세(output_tail 끝 1500자)의 자르는 방향·길이. 테스트가 상세 내용을 보지 않는다
+  CLEANUP:
+    verdict: gap
+    text: prepare 실패 때 반쯤 만든 작업 공간을 지우는 부분. rmtree(None)이면 원래 예외 대신 TypeError가 나고 폴더가 남는다
+  GIT_IDENTITY:
+    verdict: untested
+    text: 작업 공간 배포 커밋의 작성자 이름·이메일 값·메시지 글자(git 설정 키는 대소문자 무관). git log에 보이는 글자만 바뀐다
+  VERIFY_ALL:
+    verdict: gap
+    text: verify를 시나리오 지정 없이 부르면 list(None)으로 실패한다. 전체 검증 경로를 테스트가 부르지 않는다
+  HINT:
+    verdict: gap
+    text: 수정안 힌트(_closest_line)의 비교 세부(공백 제거, 주석 분리, 유사도 경계·인자). 대표 경우만 테스트한다
+  EDIT_DEFAULT:
+    verdict: equivalent
+    text: 수정안의 file·find가 없을 때 기본값 변형, 힌트 계산 조건. 어느 쪽이든 같은 수정안이 거부되고 메시지만 다르다
+  GUARD_NONE_INPUT:
+    verdict: equivalent
+    text: None 입력 대비 기본값('' 대신 'XXXX' 등). 어느 값이든 같은 검사에서 거부되거나, 실제 메시지에 키가 항상 있다
+  OUTPUT_KEY:
+    verdict: gap
+    text: 툴·API·채점 결과의 키 이름. 소비하는 쪽(승인 화면, n8n)이 아직 없어 고정할 계약이 없다 → Day 12에서 정한다
+  GIT_DASHDASH:
+    verdict: equivalent
+    text: git 인자의 '--' 생략. 경로 이름이 브랜치·옵션과 겹치지 않는 지금 구성에서는 같다
+  OUTPUT_LIMIT:
+    verdict: gap
+    text: diff 20,000자·find_references 50개·코드 200자 상한의 경계(±1). 경계를 검사하지 않는다
+  DEAD_INIT:
+    verdict: equivalent
+    text: 곧바로 덮어쓰거나 참/거짓만 보는 초깃값, 마지막 이름 뒤에 쓰지 않는 body
+  ALIAS_SPLIT:
+    verdict: gap
+    text: find_references의 'import a.b' 별칭 처리. 점이 있는 import 테스트가 없다
+  LINENO_ALWAYS:
+    verdict: equivalent
+    text: Python 3.10+에서 찾는 노드(이름·속성·별칭·정의)는 모두 lineno가 있어 기본값 경로를 타지 않는다
+  HISTORY_RECORD:
+    verdict: gap
+    text: 상태 이력의 키(at·from·to·actor)·기본 메모·심각도 상승 이력의 주체. 이력 형식을 소비하는 쪽이 아직 없다 → Day 12
+  TIMEZONE:
+    verdict: gap
+    text: datetime.now(UTC)를 now(None)으로 바꾸면 시간대 없는 현지 시각이 기록된다. 테스트 PC와 서버가 시각 형식을 보지 않는다 (Day 4 시간대 교훈과 같은 종류)
+  FINGERPRINT_STABLE:
+    verdict: equivalent
+    text: 지문 계산의 기본값·치환 문자 변형. 값은 바뀌지만 같은 입력에 같은 지문이라 중복 판정은 같다 (배포 중 바뀌면 기존 지문과 안 맞는 문제는 있음)
+  SEVERITY_VALIDATED:
+    verdict: equivalent
+    text: 심각도는 접수 API가 Literal(기본 'high')로 검증해 저장하므로 기본값 경로를 타지 않는다
+  ACTORS_FIRST:
+    verdict: equivalent
+    text: 이력의 첫 항목은 '접수(received)'라서 승인 대기 상태로 바꾼 사람을 찾을 때 건너뛰어도 같다
+  XADD_EXACT:
+    verdict: gap
+    text: 스트림 길이를 근사(~) 대신 정확히 자른다. 상한은 지켜지지만 XLEN이 정확히 상한이 되고 성능이 다르다 (독립 검토 지적, 처음에는 동등으로 판정)
+  TEST_SEAM:
+    verdict: equivalent
+    text: _hook은 경합 테스트용 주입 지점이고 운영 코드에서는 아무것도 하지 않는다. 이 이름을 쓰는 테스트가 없다
+  ENSURE_RESULT:
+    verdict: gap
+    text: "처리 결과(result)는 LLM 출력을 json.loads한 값이라 짝 없는 서로게이트(\uD800)가 들어올 수 있다. 원래는 Redis 저장에서 UnicodeEncodeError, 변형은 이스케이프해서 저장한다 (독립 검토 지적)"
+  RESULT_OVERWRITE:
+    verdict: gap
+    text: result 없이 전이하면 원래는 기존 결과를 두는데, 변형은 'null'로 덮어쓴다. 결과가 있는 장애를 결과 없이 다시 전이한 뒤 결과를 확인하는 테스트가 없다
+  COMMENT_RESTORE:
+    verdict: gap
+    text: '주석 되돌리기(restore): 대상을 고르는 조건, 파일 줄에 주석이 없을 때, replace의 주석만 있는 줄. 테스트는 코드 뒤 주석을 되돌리는 대표 경우만 사용해, 주석 없는 줄에 파일 주석이 붙거나 줄 끝에 공백·''XXXX''가 붙거나 TypeError가 나도 통과한다'
+  CONFIG_CHECK_BOUNDARY:
+    verdict: gap
+    text: 워커 설정 검사(하트비트×3 ≤ 회수 대기, 하트비트×2 ≤ 재시도 대기)의 경계·배수·단위. 테스트는 크게 어긋난 설정 하나가 거부되는지만 확인해, 배수가 바뀌어 안전 여유가 줄거나 허용되던 설정이 거부되어도 통과한다
+  EDIT_REPLACE_DEFAULT:
+    verdict: gap
+    text: 수정안에 replace가 없으면 원래는 삭제, 변형은 'None'·'XXXX'를 써 넣는다. replace 없는 수정안 테스트가 없다
+  FIND_AMBIGUOUS:
+    verdict: gap
+    text: find가 정확히 두 번 나올 때 거부하지 않고 정규화 경로로 넘어가는 변형. 한 곳은 줄 전체가 같고 다른 곳은 다른 줄의 일부이면 한 곳에 적용된다(원래는 '2번 나옴'으로 거부). 두 번 나오는 find의 거부를 확인하는 테스트가 없다
+  FIND_KEY_GUARD:
+    verdict: gap
+    text: find 첫 줄 검사(키 계산 실패이거나 첫 줄이 주석만 있는 줄이면 거부). 첫 줄보다 얕게 들여쓴 줄이 있는 find와 주석 줄 뒤에 코드가 이어지는 find를 테스트하지 않아, 검사가 빠져 아무 주석 줄에나 맞춰 적용되거나 TypeError가 나도 통과한다
+  FIND_LEADING_BLANK:
+    verdict: gap
+    text: find 앞쪽 빈 줄을 떼는 pop 인자. 앞에 빈 줄이 있고 코드가 이어지는 find 테스트가 없어, TypeError·IndexError가 나서 WorkspaceError가 아닌 도구 오류로 빠져나가도 통과한다
+  KEY_ENCODING:
+    verdict: equivalent
+    text: 정규화 비교 키의 표기 변형. 같은 함수가 find와 파일 양쪽에 키를 붙이고, 빈 줄·주석 줄·코드 줄의 키가 서로 겹치지 않으며, find 첫 줄은 빈 줄일 수 없어(앞뒤 빈 줄을 미리 뗌) 비교 결과가 같다
+  LOOKUP_COUNT:
+    verdict: gap
+    text: 정규화 경로의 거부(공백뿐인 find, 주석으로 시작하는 find, 들여쓰기를 옮길 수 없음)에서 LookupError에 넣는 횟수. 1이 되면 메시지가 '1번 나옴'으로 틀리고 힌트(_closest_line)가 빠진다. 이 세 거부의 메시지를 검사하는 테스트가 없다
+  NORMALIZED_RECORD:
+    verdict: gap
+    text: apply 단계 기록의 normalized(주석·공백을 빼고 일치시킨 edit 번호). 3주차 재측정(agent_eval_v3)의 normalized_applies가 이 값을 센다. 그 집계를 검사하는 test_agent_eval_v3는 뮤테이션 테스트 묶음에 없고, 묶음 안의 테스트는 apply 단계 기록에서 이 필드를 검사하지 않는다
+  NOTE_ONLY_IN:
+    verdict: gap
+    text: 처리 실패 메모의 only_in 조건. 빠지면 실패와 메모 사이에 다른 워커·사람이 상태를 바꿨을 때 바뀐 상태에 메모가 남는다(Day 13에 감사 검사가 위조로 판정한 경우). store.note의 조건은 테스트하지만 워커가 조건을 넘기는지는 검사하지 않는다
+  NOTE_TEXT:
+    verdict: untested
+    text: 워커가 남기는 이력 메모의 글자(예외 이름). 사람이 읽는 문구다
+  PROMPT_CONTENT:
+    verdict: gap
+    text: 프롬프트에 넣는 상태 값(지금 재현 테스트·직전 수정안·실패 로그)이나 프롬프트 앞부분(증상·원인 분석·코드)이 빠지는 변형. 테스트는 프롬프트에 고정 문장이 들어 있는지만 확인해, 내용이 None·빈 값으로 바뀌거나 앞부분이 사라져도 통과한다 (가짜 LLM은 프롬프트 내용을 읽지 않는다)
+  RECURSION_SHORT:
+    verdict: gap
+    text: 한도가 최장 경로보다 작아지는 경우가 있는 변형. 3×m→3/m은 m≥5에서 21+3/m가 최장 경로+1(재현 다시 쓰기를 켜면 8+3m, 끄면 7+3m)보다 작고, m=0(CLI가 허용)에서는 ZeroDivisionError가 나서 도구 오류 결과로 끝난다. 테스트는 기본값 3만 사용한다
+  RECURSION_SLACK:
+    verdict: equivalent
+    text: 'recursion_limit 공식(21+3m)의 상수 변형. LangGraph는 한도 L에서 노드를 L-1개까지 실행하는데, 바뀐 한도(가장 작은 것이 +5→-5의 11+3m)도 max_attempts≥0 전체에서 최장 경로(재현 다시 쓰기를 켜고 시도 2 이상: 7+3m, 끄면 6+3m, 시도 0: 9)보다 크다'
+  REINDENT:
+    verdict: gap
+    text: find 첫 줄 들여쓰기가 실제와 다를 때 replace 줄을 옮기는 부분. 빈 줄이 섞인 replace와, find가 실제보다 깊게 들여쓴 경우(줄여서 옮기는 cut 분기)를 테스트하지 않는다
+  REPRO_CLASS_TEST:
+    verdict: gap
+    text: 재현 테스트가 클래스 안 메서드(파일::클래스::메서드)일 때 pytest 구간 제목(클래스.메서드)을 찾는 split·replace 부분. 테스트는 최상위 함수만 사용해, 바뀌면 구간을 찾지 못해 서비스 코드 예외 재현이 무효가 되는 것을 확인하지 않는다
+  REPRO_VALID_ALREADY_FALSE:
+    verdict: equivalent
+    text: repro 노드는 repro_valid가 거짓(또는 없음)일 때만 실행된다(after_repro). 실행 오류 경로에서 repro_valid=False를 쓰지 않아도 값이 이미 거짓이다
+  RETRY_PENDING_FILTER:
+    verdict: gap
+    text: 재시도 경로 xpending_range의 필터. 이름 필터가 빠지면 죽은 다른 워커의 메시지를 회수 대기(3분) 대신 재시도 대기(1분) 뒤 가져오고, idle 필터가 빠지면 자기 실패 메시지가 여럿일 때 오래된 것을 늦게 처리한다. 여러 워커·여러 실패 메시지가 섞인 재시도 테스트가 없다
+  REVISE_ERROR_PATH:
+    verdict: gap
+    text: '재현 다시 쓰기(revise)의 오류 경로: LLM 빈 답, check_repro 중 작업 공간·샌드박스 오류, 같은 수정안 다시 적용 실패. 이 경로를 지나는 테스트가 없어 status·stop_reason 키나 값, valid 값, 단계 기록 인자가 바뀌어 다음 노드가 달라지거나(failed가 아니면 test로 넘어가 재시도를 계속함)
+      예외가 나서 도구 오류 결과로 끝나도 통과한다'
+  REVISE_FAILURE_LOG:
+    verdict: equivalent
+    text: revise의 failure_log. revise는 직전 test가 재현 테스트 실패를 기록한 뒤에만 실행되므로 들어올 때 값이 항상 있어 빈 값 대체 문자열이 사용되지 않는다. 받아들인 뒤에는 다음 노드가 항상 test이고 test가 failure_log를 다시 쓰며, 그 사이에 읽는 곳이 없다
+  REVISE_STATE:
+    verdict: gap
+    text: 다시 쓴 재현 테스트를 받아들인 뒤 상태에 쓰는 repro_code·repro_count. 다시 쓴 테스트로 바로 통과하는 경우만 테스트하고, 옛 테스트와 다시 쓴 테스트의 개수가 같다. 이 값을 읽는 이후 단계(재시도 propose 프롬프트, test의 기대 통과 수)를 확인하지 않는다
+  SCHEMA_ARG:
+    verdict: gap
+    text: LLM 호출의 JSON 스키마 인자를 None으로 바꾼다. 실제 모델(Ollama format)은 구조 제약 없이 답하게 되는데, 가짜 LLM은 스키마를 사용하지 않아 구분되지 않는다
+  STEP_RECORD_NEW:
+    verdict: gap
+    text: 'Day 16에 더한 단계 기록: revise_repro 단계의 reply·valid·status·reason·test_code·노드 이름·steps 키, 반복 감지 apply 단계의 ok·repeated. Day 11 단계 기록 테스트는 이 단계들의 필드를 검사하지 않는다. reply가 빠지면 LLM 호출·토큰 합계(totals)도 줄어든다'
+  TB_CHAINED:
+    verdict: gap
+    text: 첫 'E   ' 줄에서 멈추는 조건. 연쇄 예외(During handling of the above exception) 출력에서는 첫 'E' 줄 뒤에 프레임이 더 나와 마지막 프레임 판정이 달라진다. 연쇄 예외 출력을 사용하는 테스트가 없다
+  TB_SECTION:
+    verdict: equivalent
+    text: 'raised_in_service는 실패 이유가 알림 예외(예: ''TypeError: ...'')인 테스트에만 호출된다. --tb=short에서 그 구간은 테스트 함수 자신의 프레임으로 시작하고 다음 구간 전에 ''E   예외'' 줄이 반드시 있다. 첫 줄을 건너뛰거나 다음 구간 제목·''='' 줄에서 멈추는 조건이 바뀌어도 마지막 프레임
+      판정은 같다'
+  TOUCH_MIN_IDLE:
+    verdict: gap
+    text: 실패 뒤 _touch의 min_idle 0→1ms. 마지막 claim·하트비트 뒤 1ms 안에 실패하면 claim이 일어나지 않아, 그 사이 다른 워커가 회수한 메시지를 원래 코드만 되가져온다. 1ms 창이라 테스트로 구분하지 않았다 (동등으로 단정하지 못해 공백으로 분류)
+  TRAILING_NEWLINE:
+    verdict: gap
+    text: replace 끝 줄바꿈 하나를 빼는 조건의 경계. 정규화 경로에서 한 줄+줄바꿈 replace(빈 줄이 하나 더 남음)와 빈 replace(줄이 통째로 지워짐)를 테스트하지 않는다
+  UNUSED_VALUE:
+    verdict: equivalent
+    text: 바뀐 값이 실제로 사용되지 않는다. check_repro 실행 오류 경로의 재현 테스트 수(repro는 status None, revise는 valid 거짓으로 먼저 반환), output_tail이 없을 때 is_repro에 넘기는 기본값(바로 위에서 이유 목록이 비어 is_repro가 호출되지 않음), apply_patch 결과의 isinstance
+      검사(항상 dict 반환), resolve_edit의 count>1 경계(count==1은 바로 위에서 반환), xpending_range 개수 1→2(첫 번째만 사용), raised_in_service의 split 첨자 -1→+1(두 조각 이하라 같고, '::'가 없는 ERROR 줄은 이유가 'ERROR '로 시작해 이 함수가 호출되지 않음)
+  WORKER_TIMING_DEFAULT:
+    verdict: gap
+    text: 워커 시간 설정 기본값(하트비트 20초, 재시도 대기 60초)의 +1 변형. 테스트는 기본값이 안전 조건(하트비트×3 ≤ 회수 대기)을 지키는지만 확인하고 값 자체는 고정하지 않는다. 바뀐 값도 안전 조건은 지킨다
+  XCLAIM_JUSTID:
+    verdict: equivalent
+    text: _touch는 xclaim 결과가 비었는지만 판정한다. JUSTID가 없으면 메시지 내용까지 반환하고 전달 횟수(times_delivered)가 늘지만, 전달 횟수를 읽는 곳이 없다(시도 횟수는 장애 해시의 attempts로 센다)
+mutants:
+  secure_fin_agent.agent.graph.x__count__mutmut_7: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x__files_block__mutmut_2: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x__snip__mutmut_1: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x__snip__mutmut_2: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x__snip__mutmut_4: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x__snip__mutmut_9: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x__tail__mutmut_1: LOG_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_100: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_101: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1017: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1018: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_103: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_104: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_106: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1069: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_107: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1071: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1074: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_108: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_109: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1124: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1158: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1161: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_117: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1178: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1181: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_119: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1194: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1197: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1219: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_122: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_1222: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_125: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_126: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_148: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_149: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_162: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_167: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_169: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_172: SEARCH_IN_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_204: READ_FILTER
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_206: READ_FILTER
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_215: READ_FILTER
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_230: READ_FILTER
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_232: READ_FILTER
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_276: ENSURE_NONE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_286: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_287: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_288: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_289: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_290: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_291: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_292: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_294: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_3: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_309: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_311: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_314: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_324: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_325: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_327: REPRO_EMPTY_FEEDBACK
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_328: REPRO_EMPTY_FEEDBACK
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_329: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_350: REPRO_VALID_ALREADY_FALSE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_351: REPRO_VALID_ALREADY_FALSE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_416: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_418: UNUSED_VALUE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_427: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_437: UNUSED_VALUE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_439: UNUSED_VALUE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_442: UNUSED_VALUE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_455: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_461: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_468: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_473: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_477: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_478: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_487: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_489: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_492: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_500: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_502: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_505: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_514: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_515: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_516: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_517: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_518: ENSURE_NONE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_52: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_520: ENSURE_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_521: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_522: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_523: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_524: ENSURE_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_525: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_526: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_527: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_528: PROMPT_CONTENT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_529: REVISE_FAILURE_LOG
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_530: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_531: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_532: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_536: SCHEMA_ARG
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_54: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_555: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_556: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_557: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_558: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_559: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_560: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_561: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_562: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_563: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_564: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_565: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_566: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_567: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_568: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_569: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_570: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_571: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_572: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_573: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_574: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_575: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_576: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_594: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_595: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_596: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_597: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_598: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_600: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_602: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_603: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_604: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_605: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_606: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_610: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_611: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_612: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_613: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_614: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_615: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_616: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_617: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_618: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_619: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_620: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_621: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_627: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_628: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_629: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_630: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_631: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_632: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_633: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_634: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_635: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_636: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_637: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_638: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_639: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_640: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_641: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_642: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_643: REVISE_ERROR_PATH
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_644: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_645: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_646: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_647: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_648: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_649: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_650: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_651: REVISE_STATE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_652: REVISE_STATE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_653: REVISE_STATE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_654: REVISE_STATE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_655: REVISE_FAILURE_LOG
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_656: REVISE_FAILURE_LOG
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_662: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_663: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_664: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_665: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_669: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_670: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_671: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_672: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_675: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_676: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_682: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_684: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_687: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_698: ENSURE_NONE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_723: ENSURE_NONE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_725: ENSURE_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_729: ENSURE_PROMPT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_732: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_735: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_736: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_737: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_738: PROMPT_TEXT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_754: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_756: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_759: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_8: DEAD_INIT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_80: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_820: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_821: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_825: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_826: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_829: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_830: STEP_RECORD_NEW
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_857: STALE_TEST_RESULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_858: STALE_TEST_RESULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_875: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_876: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_877: UNUSED_VALUE
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_878: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_879: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_88: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_880: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_881: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_896: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_900: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_902: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_903: NORMALIZED_RECORD
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_906: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_912: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_914: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_917: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_919: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_921: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_924: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_93: LIB_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_931: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_933: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_936: COUNT_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_947: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_955: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_956: TAIL_ON_PASSED
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_958: TAIL_ON_PASSED
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_959: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_960: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_961: TAIL_ON_PASSED
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_963: SUMMARY_DUP
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_967: SUMMARY_DUP
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_968: SUMMARY_DUP
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_977: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_981: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_build_graph__mutmut_982: FEEDBACK_TAIL
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_10: REPRO_CLASS_TEST
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_12: REPRO_CLASS_TEST
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_13: UNUSED_VALUE
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_15: REPRO_CLASS_TEST
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_16: REPRO_CLASS_TEST
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_27: DEAD_INIT
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_30: TB_SECTION
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_31: TB_SECTION
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_36: TB_SECTION
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_38: TB_SECTION
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_39: TB_SECTION
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_48: TB_CHAINED
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_49: TB_CHAINED
+  secure_fin_agent.agent.graph.x_raised_in_service__mutmut_9: REPRO_CLASS_TEST
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_14: SPLIT_EQ
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_17: SPLIT_EQ
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_18: SPLIT_EQ
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_20: SPLIT_EQ
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_23: REPRO_ERROR_LINE
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_7: REPRO_ERROR_LINE
+  secure_fin_agent.agent.graph.x_repro_failure_reasons__mutmut_8: REPRO_ERROR_LINE
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_124: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_126: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_129: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_139: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_141: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_153: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_155: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_163: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_165: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_166: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_169: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_171: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_21: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_22: STATE_KEY_DEFAULT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_25: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_26: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_28: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_29: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_30: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_31: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_32: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_33: RECURSION_SHORT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_34: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_35: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_36: RECURSION_SLACK
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_43: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_44: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_45: STOP_REASON_TEXT
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_87: PROPOSAL_ROOT_CAUSE
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_88: PROPOSAL_ROOT_CAUSE
+  secure_fin_agent.agent.graph.x_run_agent__mutmut_89: PROPOSAL_ROOT_CAUSE
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_15: REMOVE_COMMENTS
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_17: REMOVE_COMMENTS
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_18: REMOVE_COMMENTS
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_2: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_20: REMOVE_COMMENTS
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_26: REMOVE_COMMENTS
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_39: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_4: ENC_UPPER
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_41: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x__remove_tests__mutmut_45: ENC_UPPER
+  secure_fin_agent.eval.incidents.x__restore__mutmut_2: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x__restore__mutmut_4: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x__restore__mutmut_7: ENC_UPPER
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_25: PYTEST_ARGS
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_3: CHECK_FALSE
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_34: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_35: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_36: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_39: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_48: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_50: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_51: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_52: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_59: MSG
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_60: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_62: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_63: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_65: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_66: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_67: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_68: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_69: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_70: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_71: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x__run_tests_detail__mutmut_9: CHECK_FALSE
+  secure_fin_agent.eval.incidents.x__scenario__mutmut_1: MSG
+  secure_fin_agent.eval.incidents.x_active__mutmut_3: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_active__mutmut_5: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_11: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_13: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_22: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_24: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_30: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_4: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_apply_edits__mutmut_7: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_10: CHECK_FALSE
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_11: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_16: CHECK_FALSE
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_17: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_35: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_36: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_37: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_38: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_39: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_40: ENV_LAYOUT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_53: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x_expected_test_count__mutmut_54: ERROR_DETAIL_TEXT
+  secure_fin_agent.eval.incidents.x_grade__mutmut_101: OUTPUT_KEY
+  secure_fin_agent.eval.incidents.x_grade__mutmut_102: OUTPUT_KEY
+  secure_fin_agent.eval.incidents.x_grade__mutmut_12: COPY_IGNORE
+  secure_fin_agent.eval.incidents.x_grade__mutmut_15: COPY_IGNORE
+  secure_fin_agent.eval.incidents.x_grade__mutmut_59: COUNT_DEFAULT
+  secure_fin_agent.eval.incidents.x_grade__mutmut_8: TMP_NAME
+  secure_fin_agent.eval.incidents.x_grade__mutmut_83: GRADE_DETAIL
+  secure_fin_agent.eval.incidents.x_grade__mutmut_84: GRADE_DETAIL
+  secure_fin_agent.eval.incidents.x_grade__mutmut_9: TMP_NAME
+  secure_fin_agent.eval.incidents.x_hidden_tests__mutmut_3: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_hidden_tests__mutmut_5: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_hidden_tests__mutmut_7: MSG
+  secure_fin_agent.eval.incidents.x_inject__mutmut_29: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_inject__mutmut_32: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_inject__mutmut_36: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_inject__mutmut_39: ENSURE_NONE
+  secure_fin_agent.eval.incidents.x_inject__mutmut_4: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_inject__mutmut_42: ENSURE_STORAGE
+  secure_fin_agent.eval.incidents.x_inject__mutmut_50: ENSURE_STORAGE
+  secure_fin_agent.eval.incidents.x_inject__mutmut_7: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_load_scenarios__mutmut_3: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_load_scenarios__mutmut_5: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_26: MSG
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_27: CLEANUP
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_29: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_31: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_39: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_46: GIT_IDENTITY
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_50: GIT_IDENTITY
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_53: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_56: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_63: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_66: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_69: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_74: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_77: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_80: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_87: GIT_IDENTITY
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_88: GIT_IDENTITY
+  secure_fin_agent.eval.incidents.x_prepare__mutmut_89: CHECK_TRUE
+  secure_fin_agent.eval.incidents.x_reset__mutmut_4: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_reset__mutmut_6: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_13: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_15: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_18: ENSURE_NONE
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_19: JSON_INDENT
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_21: ENSURE_STORAGE
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_22: JSON_INDENT
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_23: ENSURE_STORAGE
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_24: JSON_INDENT
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_27: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_5: ENC_LOCALE
+  secure_fin_agent.eval.incidents.x_save_expected__mutmut_7: ENC_UPPER
+  secure_fin_agent.eval.incidents.x_verify__mutmut_13: TMP_NAME
+  secure_fin_agent.eval.incidents.x_verify__mutmut_14: TMP_NAME
+  secure_fin_agent.eval.incidents.x_verify__mutmut_17: COPY_IGNORE
+  secure_fin_agent.eval.incidents.x_verify__mutmut_20: COPY_IGNORE
+  secure_fin_agent.eval.incidents.x_verify__mutmut_29: CLI_OUTPUT
+  secure_fin_agent.eval.incidents.x_verify__mutmut_30: CLI_OUTPUT
+  secure_fin_agent.eval.incidents.x_verify__mutmut_31: CLI_OUTPUT
+  secure_fin_agent.eval.incidents.x_verify__mutmut_32: CLI_OUTPUT
+  secure_fin_agent.eval.incidents.x_verify__mutmut_33: CLI_OUTPUT
+  secure_fin_agent.eval.incidents.x_verify__mutmut_34: CLI_OUTPUT
+  secure_fin_agent.eval.incidents.x_verify__mutmut_9: VERIFY_ALL
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_11: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_13: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_14: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_25: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_26: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_28: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_35: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_36: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_37: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_38: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_39: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_42: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_43: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_44: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_59: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_6: HINT
+  secure_fin_agent.mcp_server.workspace.x__closest_line__mutmut_64: HINT
+  secure_fin_agent.mcp_server.workspace.x__git__mutmut_10: CHECK_TRUE
+  secure_fin_agent.mcp_server.workspace.x__git__mutmut_15: CHECK_TRUE
+  secure_fin_agent.mcp_server.workspace.x__git__mutmut_5: CHECK_TRUE
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_13: MSG
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_17: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_19: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_22: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_46: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_48: ENC_UPPER
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_5: MSG
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_52: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_54: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_57: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_6: MSG
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_69: EDIT_REPLACE_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_71: EDIT_REPLACE_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_74: EDIT_REPLACE_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_79: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_86: EDIT_DEFAULT
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_91: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_93: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_95: ENC_UPPER
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_98: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_apply_patch__mutmut_99: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_remove_test__mutmut_4: GUARD_NONE_INPUT
+  secure_fin_agent.mcp_server.workspace.x_remove_test__mutmut_5: MSG
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_105: COMMENT_RESTORE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_108: COMMENT_RESTORE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_109: COMMENT_RESTORE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_110: COMMENT_RESTORE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_111: COMMENT_RESTORE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_122: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_124: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_125: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_126: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_127: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_128: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_129: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_130: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_131: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_132: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_133: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_134: MSG
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_135: LOOKUP_COUNT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_136: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_137: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_138: REINDENT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_140: TRAILING_NEWLINE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_141: TRAILING_NEWLINE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_16: UNUSED_VALUE
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_17: FIND_AMBIGUOUS
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_31: FIND_LEADING_BLANK
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_32: FIND_LEADING_BLANK
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_34: MSG
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_35: LOOKUP_COUNT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_55: FIND_KEY_GUARD
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_56: KEY_ENCODING
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_61: KEY_ENCODING
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_64: FIND_KEY_GUARD
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_68: KEY_ENCODING
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_69: FIND_KEY_GUARD
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_70: MSG
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_71: LOOKUP_COUNT
+  secure_fin_agent.mcp_server.workspace.x_resolve_edit__mutmut_93: COMMENT_RESTORE
+  secure_fin_agent.mcp_server.workspace.x_revert_code__mutmut_31: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_revert_code__mutmut_32: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_revert_code__mutmut_33: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_revert_code__mutmut_34: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_revert_code__mutmut_7: GIT_DASHDASH
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_26: GIT_DASHDASH
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_38: OUTPUT_LIMIT
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_39: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_40: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_41: OUTPUT_LIMIT
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_42: OUTPUT_LIMIT
+  secure_fin_agent.mcp_server.workspace.x_show_diff__mutmut_9: GIT_DASHDASH
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_12: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_14: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_16: ENC_UPPER
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_17: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_18: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_19: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_20: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_4: GUARD_NONE_INPUT
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_5: MSG
+  secure_fin_agent.mcp_server.workspace.x_write_test__mutmut_8: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ__init____mutmut_4: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ__init____mutmut_5: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_15: DEAD_INIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_27: DEAD_INIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_28: DEAD_INIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_29: DEAD_INIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_4: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_5: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁ_symbol_span__mutmut_6: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_1: OUTPUT_LIMIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_102: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_103: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_22: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_24: ENC_UPPER
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_37: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_39: ENC_UPPER
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_41: DEAD_INIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_62: ALIAS_SPLIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_64: ALIAS_SPLIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_74: LINENO_ALWAYS
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_77: LINENO_ALWAYS
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_8: MSG
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_80: LINENO_ALWAYS
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_91: LINENO_ALWAYS
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_94: OUTPUT_LIMIT
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁfind_references__mutmut_95: LINENO_ALWAYS
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁread_code__mutmut_11: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁread_code__mutmut_13: ENC_LOCALE
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁread_code__mutmut_16: ENC_UPPER
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁread_code__mutmut_54: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁread_code__mutmut_55: OUTPUT_KEY
+  secure_fin_agent.mcp_server.workspace.xǁWorkspaceǁresolve__mutmut_7: MSG
+  secure_fin_agent.orchestrator.states.x_check__mutmut_2: MSG
+  secure_fin_agent.orchestrator.store.x__history__mutmut_1: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.x__history__mutmut_16: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.x__history__mutmut_3: ENSURE_NONE
+  secure_fin_agent.orchestrator.store.x__history__mutmut_5: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.x__history__mutmut_6: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.x__history__mutmut_7: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.x__now__mutmut_1: TIMEZONE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_12: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_14: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_17: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_25: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_28: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_30: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_33: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_4: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_41: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_44: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_46: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_49: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_52: ENSURE_NONE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_54: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_55: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_6: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.x_fingerprint__mutmut_9: FINGERPRINT_STABLE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_10: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_13: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_15: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_18: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_19: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_21: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_23: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_26: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_27: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_29: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_31: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_32: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_35: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_37: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_38: SEVERITY_VALIDATED
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_51: ENSURE_NONE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_53: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_54: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_60: ENSURE_NONE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_62: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_63: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_64: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_65: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_66: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_67: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_68: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_69: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_70: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_71: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_72: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁ_escalate__mutmut_75: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁactors__mutmut_10: ACTORS_FIRST
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_101: XADD_EXACT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_105: XADD_EXACT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_108: XADD_EXACT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_111: MSG
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_21: TEST_SEAM
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_22: TEST_SEAM
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_23: TEST_SEAM
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_29: LIB_DEFAULT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_59: ENSURE_NONE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_61: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_62: ENSURE_STORAGE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_63: OUTPUT_KEY
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_64: OUTPUT_KEY
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁcreate__mutmut_8: DEAD_INIT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁget__mutmut_19: OUTPUT_KEY
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁget__mutmut_20: OUTPUT_KEY
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁget__mutmut_30: OUTPUT_KEY
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁget__mutmut_31: OUTPUT_KEY
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁget__mutmut_4: GUARD_NONE_INPUT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁnote__mutmut_35: MSG
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_1: HISTORY_RECORD
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_10: ENSURE_RESULT
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_22: MSG
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_28: TEST_SEAM
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_29: TEST_SEAM
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_30: TEST_SEAM
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_5: RESULT_OVERWRITE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_61: MSG
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_7: ENSURE_NONE
+  secure_fin_agent.orchestrator.store.xǁIncidentStoreǁtransition__mutmut_9: ENSURE_RESULT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_10: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_11: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_12: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_15: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_16: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_17: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_18: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_19: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_2: WORKER_TIMING_DEFAULT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_3: WORKER_TIMING_DEFAULT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_6: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_7: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ__init____mutmut_8: CONFIG_CHECK_BOUNDARY
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_messages__mutmut_14: RETRY_PENDING_FILTER
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_messages__mutmut_15: RETRY_PENDING_FILTER
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_messages__mutmut_18: UNUSED_VALUE
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_messages__mutmut_44: LIB_DEFAULT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_messages__mutmut_7: RETRY_PENDING_FILTER
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_messages__mutmut_8: RETRY_PENDING_FILTER
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_touch__mutmut_13: XCLAIM_JUSTID
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_touch__mutmut_14: XCLAIM_JUSTID
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁ_touch__mutmut_7: XCLAIM_JUSTID
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_11: GUARD_NONE_INPUT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_111: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_112: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_113: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_114: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_115: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_116: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_117: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_118: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_17: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_18: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_19: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_20: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_21: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_22: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_23: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_24: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_33: LIB_DEFAULT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_5: GUARD_NONE_INPUT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_57: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_58: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_59: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_60: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_61: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_62: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_63: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_64: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_7: GUARD_NONE_INPUT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_71: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_72: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_76: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_81: NOTE_ONLY_IN
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_85: NOTE_ONLY_IN
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_86: NOTE_TEXT
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_91: TOUCH_MIN_IDLE
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_92: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_93: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_94: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_95: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_96: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_97: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_98: MSG
+  secure_fin_agent.orchestrator.worker.xǁWorkerǁrun_once__mutmut_99: MSG

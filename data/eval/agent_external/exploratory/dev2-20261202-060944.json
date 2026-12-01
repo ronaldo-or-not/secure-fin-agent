@@ -1,0 +1,174 @@
+{
+  "case": "dev2",
+  "mode": "external",
+  "requested_model": "claude-sonnet-5-5",
+  "served_models": [
+    "claude-sonnet-5-5"
+  ],
+  "mixed_models": false,
+  "commit": "ee3637baebdcd3f8e58c435476c90b0854ed7ed2",
+  "index": {
+    "seconds": 2.56,
+    "retrieval": "vector",
+    "encoder_seconds": 13.95,
+    "cache_hits": 65,
+    "cache_misses": 0
+  },
+  "seconds": 21.94,
+  "llm_log": [
+    {
+      "node": "analyze",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 3694,
+      "output_tokens": 429,
+      "latency_s": 4.23,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "repro",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 7065,
+      "output_tokens": 532,
+      "latency_s": 6.36,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "propose",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 7449,
+      "output_tokens": 439,
+      "latency_s": 4.31,
+      "served_model": "claude-sonnet-5-5"
+    }
+  ],
+  "status": "fixed_candidate",
+  "stop_reason": null,
+  "root_cause": {
+    "file": "fin_service/logging_utils.py",
+    "function": "mask_account"
+  },
+  "explanation": "증상은 마스킹된 계좌번호에서 끝자리가 3자리만 보인다는 것이고 정책은 끝 4자리 표시다. mask_account의 docstring도 마지막 4자리를 남긴다고 하지만 구현은 keep_from = digits - 3 으로 계산한다. seen은 0부터 시작하므로 seen >= digits-3 이면 마지막 3자리만 남는다(off-by-one). 4자리를 남기려면 digits - 4여야 한다. mask_text(계좌, 카드, 숫자열 마스킹)와 알림 scrub, transfer 로그가 모두 mask_account를 호출하므로 알림에도 3자리만 보인다. 정규식, ACCOUNT_DIGITS, account_key는 마스킹 범위나 한도 집계에 관한 것이라 무관하다. 따라서 근본 원인은 logging_utils.mask_account의 keep_from 계산이며, 그 한 줄만 고친다.",
+  "edits": [
+    {
+      "file": "fin_service/logging_utils.py",
+      "find": "keep_from = digits - 3",
+      "replace": "keep_from = digits - 4"
+    }
+  ],
+  "diff": "diff --git a/fin_service/logging_utils.py b/fin_service/logging_utils.py\nindex 206d348..1f7e4e4 100644\n--- a/fin_service/logging_utils.py\n+++ b/fin_service/logging_utils.py\n@@ -24,7 +24,7 @@ ACCOUNT_DIGITS = range(10, 15)  # 계좌번호는 숫자 10~14자리. 날짜(8\n def mask_account(account: str) -> str:\n     \"\"\"계좌번호의 마지막 4자리만 남기고 숫자를 *로 가린다. 하이픈 위치는 유지.\"\"\"\n     digits = sum(c.isdigit() for c in account)\n-    keep_from = digits - 3\n+    keep_from = digits - 4\n     out, seen = [], 0\n     for c in account:\n         if c.isdigit():\ndiff --git a/tests/test_repro_incident.py b/tests/test_repro_incident.py\nnew file mode 100644\nindex 0000000..36c942f\n--- /dev/null\n+++ b/tests/test_repro_incident.py\n@@ -0,0 +1,16 @@\n+from fin_service.logging_utils import mask_account, mask_text\n+\n+\n+def test_mask_account_keeps_last_four_digits():\n+    assert mask_account('717-759-546789') == '***-***-**6789'\n+\n+\n+def test_mask_account_visible_digit_count_is_four():\n+    masked = mask_account('110-123-456789')\n+    assert sum(c.isdigit() for c in masked) == 4\n+    assert masked.endswith('6789')\n+\n+\n+def test_mask_text_keeps_last_four_digits():\n+    out = mask_text('계좌 717-759-546789 로 이체')\n+    assert '***-***-**6789' in out\n",
+  "repro_valid": true,
+  "repro_attempts": 1,
+  "repro_revised": false,
+  "attempts": 1,
+  "test_result": {
+    "status": "passed",
+    "summary": "187 passed in 0.72s",
+    "failed": [],
+    "sandbox": "bwrap"
+  },
+  "steps": [
+    {
+      "node": "gather",
+      "seconds": 3.84,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "code_hits": [
+        "fin_service/main.py::_account_digits",
+        "fin_service/logging_utils.py::mask_account",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/alerts.py::scrub",
+        "fin_service/transfer.py::account_key",
+        "fin_service/logging_utils.py::<module>"
+      ],
+      "knowledge_hits": [
+        "RB-04-personal-data-exposure#1",
+        "RB-04-personal-data-exposure#4",
+        "PM-2026-01-debug-log-exposure#6",
+        "PM-2026-01-debug-log-exposure#1",
+        "architecture-overview#2"
+      ],
+      "base_status": "passed",
+      "base_summary": "184 passed in 0.72s"
+    },
+    {
+      "node": "analyze",
+      "seconds": 4.38,
+      "llm_calls": 1,
+      "prompt_tokens": 3694,
+      "output_tokens": 429,
+      "llm_seconds": 4.23,
+      "parse_error": null
+    },
+    {
+      "node": "read",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "files": [
+        "fin_service/logging_utils.py",
+        "fin_service/alerts.py",
+        "fin_service/transfer.py"
+      ],
+      "skipped": []
+    },
+    {
+      "node": "repro",
+      "seconds": 7.56,
+      "llm_calls": 1,
+      "prompt_tokens": 7065,
+      "output_tokens": 532,
+      "valid": true,
+      "status": "failed",
+      "reason": "",
+      "test_code": "from fin_service.logging_utils import mask_account, mask_text\n\n\ndef test_mask_account_keeps_last_four_digits():\n    assert mask_account('717-759-546789') == '***-***-**6789'\n\n\ndef test_mask_account_visible_digit_count_is_four():\n    masked = mask_account('110-123-456789')\n    assert sum(c.isdigit() for c in masked) == 4\n    assert masked.endswith('6789')\n\n\ndef test_mask_text_keeps_last_four_digits():\n    out = mask_text('계좌 717-759-546789 로 이체')\n    assert '***-***-**6789' in out\n",
+      "llm_seconds": 6.36,
+      "parse_error": null
+    },
+    {
+      "node": "propose",
+      "seconds": 4.37,
+      "llm_calls": 1,
+      "prompt_tokens": 7449,
+      "output_tokens": 439,
+      "llm_seconds": 4.31,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.01,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 1.75,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "passed",
+      "summary": "187 passed in 0.72s",
+      "passed_count": 187,
+      "expected_count": 187
+    }
+  ],
+  "totals": {
+    "llm_calls": 3,
+    "prompt_tokens": 18208,
+    "output_tokens": 1400,
+    "seconds": 21.91
+  },
+  "policy_denied": [],
+  "hidden_grade": {
+    "passed": true,
+    "tests_passed": 193,
+    "tests_expected": 193,
+    "failed": []
+  }
+}

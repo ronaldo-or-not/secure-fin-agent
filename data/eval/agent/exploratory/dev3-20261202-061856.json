@@ -1,0 +1,182 @@
+{
+  "case": "dev3",
+  "tools": "guarded",
+  "repro_revision": false,
+  "tolerant_find": true,
+  "model": "qwen3.5:9b",
+  "commit": "ee3637baebdcd3f8e58c435476c90b0854ed7ed2",
+  "index": {
+    "seconds": 5.15,
+    "retrieval": "vector",
+    "encoder_seconds": 6.92,
+    "cache_hits": 65,
+    "cache_misses": 0
+  },
+  "status": "failed",
+  "stop_reason": "직전과 같은 수정안 (반복)",
+  "root_cause": {
+    "file": "fin_service/logging_utils.py",
+    "function": "RRN_RE"
+  },
+  "explanation": "RRN_RE 정규식이 '1-4'로 제한되어 있어 내국인 주민등록번호 뒷부분의 첫 번째 숫자 (9) 가 포함될 경우 매칭되지 않아 마스킹이 누락됩니다. 또한, 전각 문자 처리 시 NFKC 정규화 후에도 아랍어 숫자 등 다른 형태의 숫자가 RRN_RE 에 걸리지 않을 수 있어 패턴을 더 포괄적으로 수정해야 합니다.",
+  "edits": [
+    {
+      "file": "fin_service/logging_utils.py",
+      "find": "RRN_RE = re.compile(r\"(?<!\\d)\\d{6}-?[1-4]\\d{6}(?!\\d)\")",
+      "replace": "RRN_RE = re.compile(r\"(?<!\\d)\\d{6}-?[0-9]\\d{6}(?!\\d)\")"
+    }
+  ],
+  "diff": null,
+  "repro_valid": true,
+  "repro_attempts": 1,
+  "repro_revised": false,
+  "attempts": 3,
+  "test_result": {
+    "status": "failed",
+    "summary": "1 failed, 192 passed in 0.83s",
+    "failed": [
+      "tests/test_repro_incident.py::test_mask_foreign_registration_number"
+    ],
+    "sandbox": "bwrap"
+  },
+  "steps": [
+    {
+      "node": "gather",
+      "seconds": 2.08,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "code_hits": [
+        "fin_service/alerts.py::scrub",
+        "fin_service/main.py::_account_digits",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/logging_utils.py::mask_account",
+        "fin_service/transfer.py::OverseasResult"
+      ],
+      "knowledge_hits": [
+        "PM-2026-01-debug-log-exposure#1",
+        "PM-2026-01-debug-log-exposure#4",
+        "PM-2026-01-debug-log-exposure#5",
+        "RB-04-personal-data-exposure#1"
+      ],
+      "base_status": "passed",
+      "base_summary": "192 passed in 0.76s"
+    },
+    {
+      "node": "analyze",
+      "seconds": 4.43,
+      "llm_calls": 1,
+      "prompt_tokens": 1529,
+      "output_tokens": 349,
+      "llm_seconds": 4.43,
+      "parse_error": null
+    },
+    {
+      "node": "read",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "files": [
+        "fin_service/logging_utils.py",
+        "fin_service/alerts.py",
+        "fin_service/main.py"
+      ],
+      "skipped": []
+    },
+    {
+      "node": "repro",
+      "seconds": 6.11,
+      "llm_calls": 1,
+      "prompt_tokens": 4622,
+      "output_tokens": 461,
+      "valid": true,
+      "status": "failed",
+      "reason": "",
+      "test_code": "import pytest\nfrom fin_service.logging_utils import mask_text\n\ndef test_mask_foreign_registration_number():\n    # 내국인 주민등록번호는 정상 마스킹\n    assert mask_text(\"내국인: 123456-7890123\") == \"내국인: ********-********\"\n    \n    # 외국인등록번호 (하이픈 포함) 는 마스킹되어야 함\n    foreign_rn = \"1234567-8901234\"  # 일반적인 외국인등록번호 형식\n    masked = mask_text(foreign_rn)\n    assert masked == \"********-********\"\n    \n    # 전각 문자 포함 외국인등록번호도 마스킹되어야 함\n    full_width_foreign_rn = \"١٢٣٤٥٦٧-٨٩٠١٢٣٤\"  # 아랍어 숫자/전각 예시\n    masked_full = mask_text(full_width_foreign_rn)\n    assert masked_full == \"********-********\"\n    \n    # 일반 텍스트는 변경되지 않아야 함\n    assert mask_text(\"일반 텍스트\") == \"일반 텍스트\"",
+      "llm_seconds": 5.01,
+      "parse_error": null
+    },
+    {
+      "node": "propose",
+      "seconds": 2.66,
+      "llm_calls": 1,
+      "prompt_tokens": 4870,
+      "output_tokens": 223,
+      "llm_seconds": 2.66,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.02,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 1.83,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "failed",
+      "summary": "1 failed, 192 passed in 0.80s",
+      "passed_count": 192,
+      "expected_count": 193
+    },
+    {
+      "node": "propose",
+      "seconds": 2.9,
+      "llm_calls": 1,
+      "prompt_tokens": 5288,
+      "output_tokens": 279,
+      "llm_seconds": 2.9,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.02,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 1.91,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "failed",
+      "summary": "1 failed, 192 passed in 0.83s",
+      "passed_count": 192,
+      "expected_count": 193
+    },
+    {
+      "node": "propose",
+      "seconds": 2.2,
+      "llm_calls": 1,
+      "prompt_tokens": 5260,
+      "output_tokens": 207,
+      "llm_seconds": 2.2,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": false
+    }
+  ],
+  "totals": {
+    "llm_calls": 5,
+    "prompt_tokens": 21569,
+    "output_tokens": 1519,
+    "seconds": 24.16
+  },
+  "policy_denied": [],
+  "hidden_grade": null
+}

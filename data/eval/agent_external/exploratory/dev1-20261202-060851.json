@@ -1,0 +1,172 @@
+{
+  "case": "dev1",
+  "mode": "external",
+  "requested_model": "claude-sonnet-5-5",
+  "served_models": [
+    "claude-sonnet-5-5"
+  ],
+  "mixed_models": false,
+  "commit": "ee3637baebdcd3f8e58c435476c90b0854ed7ed2",
+  "index": {
+    "seconds": 3.1,
+    "retrieval": "vector",
+    "encoder_seconds": 50.5,
+    "cache_hits": 65,
+    "cache_misses": 0
+  },
+  "seconds": 20.21,
+  "llm_log": [
+    {
+      "node": "analyze",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 3083,
+      "output_tokens": 466,
+      "latency_s": 4.28,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "repro",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 6698,
+      "output_tokens": 646,
+      "latency_s": 5.7,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "propose",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 7123,
+      "output_tokens": 458,
+      "latency_s": 3.84,
+      "served_model": "claude-sonnet-5-5"
+    }
+  ],
+  "status": "fixed_candidate",
+  "stop_reason": null,
+  "root_cause": {
+    "file": "fin_service/tax.py",
+    "function": "business_income_withholding"
+  },
+  "explanation": "증상: personal_service=False인 사업소득 지급에서 원천징수 소득세가 정확히 1,000원인 건이 0원으로 처리된다. 소득세법 제86조 제1호는 1천원 미만일 때만 징수하지 않으므로 1,000원은 징수해야 한다. business_income_withholding에 `income_tax <= SMALL_AMOUNT_EXEMPTION` 조건이 있어 1,000원도 면제로 판정된다. 상수 SMALL_AMOUNT_EXEMPTION의 값(1000)과 주석('1천원 미만')은 올바르므로 경계 비교 연산자가 `<`가 아닌 `<=`로 잘못 쓰인 것이 원인이다. 재현 테스트 기준으로 33334원은 소득세 1,000원, 지방소득세 100원이 되고 33000원은 990원이라 계속 면제된다. 결론: `<=`를 `<`로 수정한다.",
+  "edits": [
+    {
+      "file": "fin_service/tax.py",
+      "find": "income_tax <= SMALL_AMOUNT_EXEMPTION",
+      "replace": "income_tax < SMALL_AMOUNT_EXEMPTION"
+    }
+  ],
+  "diff": "diff --git a/fin_service/tax.py b/fin_service/tax.py\nindex 733e33f..5553e38 100644\n--- a/fin_service/tax.py\n+++ b/fin_service/tax.py\n@@ -65,7 +65,7 @@ def business_income_withholding(payment_amount: int, personal_service: bool = Tr\n     \"\"\"\n     pay = Decimal(payment_amount)\n     income_tax = floor_unit(pay * BUSINESS_INCOME_TAX_RATE, TAX_TRUNCATION_UNIT)\n-    if not personal_service and income_tax <= SMALL_AMOUNT_EXEMPTION:\n+    if not personal_service and income_tax < SMALL_AMOUNT_EXEMPTION:\n         income_tax = Decimal(0)\n     local_tax = floor_unit(income_tax * LOCAL_INCOME_TAX_RATIO, TAX_TRUNCATION_UNIT)\n     withheld = income_tax + local_tax\ndiff --git a/tests/test_repro_incident.py b/tests/test_repro_incident.py\nnew file mode 100644\nindex 0000000..3b05026\n--- /dev/null\n+++ b/tests/test_repro_incident.py\n@@ -0,0 +1,17 @@\n+from fin_service.tax import business_income_withholding\n+\n+\n+def test_exactly_1000_won_income_tax_is_withheld_when_not_personal_service():\n+    r = business_income_withholding(33334, personal_service=False)\n+    assert r.income_tax == 1000\n+    assert r.local_income_tax == 100\n+    assert r.total_withheld == 1100\n+    assert r.net_payment == 33334 - 1100\n+\n+\n+def test_below_1000_won_income_tax_is_exempt_when_not_personal_service():\n+    r = business_income_withholding(33000, personal_service=False)\n+    assert r.income_tax == 0\n+    assert r.local_income_tax == 0\n+    assert r.total_withheld == 0\n+    assert r.net_payment == 33000\n",
+  "repro_valid": true,
+  "repro_attempts": 1,
+  "repro_revised": false,
+  "attempts": 1,
+  "test_result": {
+    "status": "passed",
+    "summary": "193 passed in 0.74s",
+    "failed": [],
+    "sandbox": "bwrap"
+  },
+  "steps": [
+    {
+      "node": "gather",
+      "seconds": 3.25,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "code_hits": [
+        "fin_service/tax.py::business_income_withholding",
+        "fin_service/tax.py::<module>",
+        "fin_service/main.py::PaymentIn",
+        "fin_service/money.py::<module>",
+        "fin_service/tax.py::vat_from_supply"
+      ],
+      "knowledge_hits": [
+        "PM-2025-03-local-tax-rounding#2",
+        "PM-2025-03-local-tax-rounding#1",
+        "PM-2025-03-local-tax-rounding#4",
+        "PM-2025-03-local-tax-rounding#3"
+      ],
+      "base_status": "passed",
+      "base_summary": "191 passed in 0.71s"
+    },
+    {
+      "node": "analyze",
+      "seconds": 4.41,
+      "llm_calls": 1,
+      "prompt_tokens": 3083,
+      "output_tokens": 466,
+      "llm_seconds": 4.28,
+      "parse_error": null
+    },
+    {
+      "node": "read",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "files": [
+        "fin_service/tax.py",
+        "fin_service/money.py",
+        "fin_service/main.py"
+      ],
+      "skipped": []
+    },
+    {
+      "node": "repro",
+      "seconds": 6.83,
+      "llm_calls": 1,
+      "prompt_tokens": 6698,
+      "output_tokens": 646,
+      "valid": true,
+      "status": "failed",
+      "reason": "",
+      "test_code": "from fin_service.tax import business_income_withholding\n\n\ndef test_exactly_1000_won_income_tax_is_withheld_when_not_personal_service():\n    r = business_income_withholding(33334, personal_service=False)\n    assert r.income_tax == 1000\n    assert r.local_income_tax == 100\n    assert r.total_withheld == 1100\n    assert r.net_payment == 33334 - 1100\n\n\ndef test_below_1000_won_income_tax_is_exempt_when_not_personal_service():\n    r = business_income_withholding(33000, personal_service=False)\n    assert r.income_tax == 0\n    assert r.local_income_tax == 0\n    assert r.total_withheld == 0\n    assert r.net_payment == 33000\n",
+      "llm_seconds": 5.7,
+      "parse_error": null
+    },
+    {
+      "node": "propose",
+      "seconds": 3.88,
+      "llm_calls": 1,
+      "prompt_tokens": 7123,
+      "output_tokens": 458,
+      "llm_seconds": 3.84,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.01,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 1.81,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "passed",
+      "summary": "193 passed in 0.74s",
+      "passed_count": 193,
+      "expected_count": 193
+    }
+  ],
+  "totals": {
+    "llm_calls": 3,
+    "prompt_tokens": 16904,
+    "output_tokens": 1570,
+    "seconds": 20.19
+  },
+  "policy_denied": [],
+  "hidden_grade": {
+    "passed": true,
+    "tests_passed": 193,
+    "tests_expected": 193,
+    "failed": []
+  }
+}

@@ -75,14 +75,9 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 
 표는 `mutation_guards report`가 결과 파일에서 만든다. 손으로 고치지 않는다. 두 번 쟀다.
 
-<!-- guards:stale -->
-> **측정 뒤 코드가 바뀜 (3주차, 재측정 예정: [week3.md](week3.md) Day 18).** 아래 두 결과는 커밋 `6457d7f`의 소스로 잰 것이다.
-> 그 뒤 바뀐 고정 파일: `src/secure_fin_agent/agent/graph.py` (Day 15: 알림 예외 종류로 서비스 코드 안에서 실패하는 재현 테스트도 유효,
-> Day 16: 같은 수정안 반복 + 재현만 실패 시 재현 테스트를 한 번 다시 쓰는 선택지(기본 꺼짐), 적용 단계에 정규화 일치 여부 기록),
-> `src/secure_fin_agent/mcp_server/workspace.py` (Day 16: 주석·공백만 다른 find를 코드가 같은 한 곳에 적용, 힌트를 repr 없이 표시),
-> `src/secure_fin_agent/orchestrator/worker.py` (Day 17: 처리 중 하트비트, 회수 대기 3분, 처리 실패 시 같은 워커가 30초 뒤 재시도),
-> `src/secure_fin_agent/orchestrator/store.py` (Day 17: 메모를 상태 확인과 같은 트랜잭션으로).
-> 바뀐 부분의 변형은 아래 표에 없다. 문서 대조 테스트가 이 표시와 바뀐 파일 목록을 확인한다.
+1·2차는 커밋 `6457d7f`의 소스로 쟀다. 3주차(Day 15~17)에 고정 파일 4개(`agent/graph.py`, `mcp_server/workspace.py`,
+`orchestrator/worker.py`, `orchestrator/store.py`)를 고친 뒤 커밋 `6a330f3`의 소스로 3차를 쟀다. 지금 코드는 3차와 같다
+(소스가 다시 바뀌면 문서 대조 테스트가 "측정 뒤 코드가 바뀜" 표시를 요구한다).
 
 ### 1차: Mac, 테스트 추가 전 (eval/mutation/guards.json)
 
@@ -150,9 +145,52 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 
 ### 3차: Linux 서버, 3주차 고정 파일 변경 뒤 (eval/mutation/guards-day18.json)
 
-측정 예정 (Day 18). 표는 결과 파일에서 생성한다.
+공용 GPU 서버에서 전체 실행 한 번 (`nice -n 19`, 동시 8개). 3주차에 바뀐 코드에서 변형이 3005개 → 3629개로 늘었다.
+생존 변형의 판정은 2차 판정을 물려받고(같은 함수에서 같은 줄을 같은 줄로 바꾼 변형, `mutation_guards.inherit`), 물려받지 못한 것만 새로 판정했다.
+
+<!-- day18-inherit:begin -->생존 711개: 2차 판정 물려받음 472, 규칙으로 판정 17, 새로 판정 222 (남긴 공백 171, 동등 42, 일부러 검사 안 함 9)<!-- day18-inherit:end -->
+
+- **전체 점수는 77.1%로 2차(77.1%)와 소수 첫째 자리까지 같지만, 3주차에 새로 쓴 코드의 테스트가 약했다.** 새로 판정한 변형의 대부분이 공백이다.
+  가장 큰 묶음은 새 단계 기록(`STEP_RECORD_NEW`: 재현 테스트 다시 쓰기 단계와 반복 감지 적용 단계의 기록)과
+  재현 테스트 다시 쓰기(`repro_revision`, Day 16, 기본 꺼짐)의 오류 경로(`REVISE_ERROR_PATH`)다.
+  다시 쓰기는 기본으로 꺼져 있어 Agent 재측정(v3)에서는 실행되지 않았다. 켜기 전에 오류 경로 테스트가 필요하다.
+- find 허용(Day 16, 기본 켜짐)의 세부(들여쓰기 옮기기 `REINDENT`, 주석 되돌리기 `COMMENT_RESTORE`, 두 곳 일치 경계 `FIND_AMBIGUOUS` 등)도 공백이 남았다.
+  `FIND_AMBIGUOUS`(`count > 1` → `> 2`)는 두 번 나오는 find를 한 곳에 적용할 수 있게 하는 변형이라 안전과 관련된 공백이다.
+- 워커(Day 17)는 실패 메모의 상태 조건(`NOTE_ONLY_IN`)과 재시도 대상 필터(`RETRY_PENDING_FILTER`)가 공백이다. 실제 Redis 경합 조건은 단위 테스트에서 재현하지 않았다.
+- 새 판정은 독립 에이전트가 소스와 diff를 읽고 정했다. 판정 에이전트가 확신이 낮다고 표시한 것 중 `TOUCH_MIN_IDLE`(1ms 창)은 동등으로 단정하지 못해 공백으로 옮겼다.
+  전제에 기대는 동등 판정은 전제를 이유 코드 설명에 적었다 (예: `TB_SECTION`은 "알림 예외로 실패한 pytest 구간에는 항상 `E` 줄이 있다"는 전제).
+  커밋 전 독립 검토가 새로 판정한 동등·일부러 검사 안 함 판정 약 40개를 소스와 대조했고, 실제 동작 차이로 바뀐 것은 없었다.
 
 <!-- guards-day18:begin -->
+| 파일 | 변형 수 | 잡힘 | 생존 (그중 문구만 바뀜) | 테스트 없음 | 기타 | 점수 |
+|---|---|---|---|---|---|---|
+| `agent/graph.py` | 1519 | 1216 | 303 (100) | 0 | 0 | 80.1% |
+| `eval/incidents.py` | 740 | 498 | 121 (44) | 121 | 0 | 67.3% |
+| `mcp_server/workspace.py` | 683 | 548 | 135 (45) | 0 | 0 | 80.2% |
+| `orchestrator/states.py` | 2 | 1 | 1 (0) | 0 | 0 | 50.0% |
+| `orchestrator/store.py` | 460 | 374 | 86 (36) | 0 | 0 | 81.3% |
+| `orchestrator/worker.py` | 225 | 160 | 65 (12) | 0 | 0 | 71.1% |
+| **합계** | 3629 | 2797 | 711 (237) | 121 | 0 | 77.1% |
+
+살아남은 변형의 기계적 분류 (규칙: `mutation_guards.category`)
+
+| 분류 | 개수 |
+|---|---|
+| 메시지 문구 | 17 |
+| 여러 줄 문자열의 이어진 줄 | 40 |
+| 인코딩·JSON 표기 | 65 |
+| 로그·예외 인자 | 47 |
+| 기본값 인자 | 75 |
+| 실행 기록 | 55 |
+| 사람이 분류 | 412 |
+
+생존 변형마다의 판정 (eval/mutation/verdicts-day18.yaml, 711개)
+
+| 판정 | 개수 | 그중 테스트 추가 후 잡힘 | 이유 코드 (개수, 괄호는 추가 후 잡힘) |
+|---|---|---|---|
+| 동등 | 269 | 0 | `STATE_KEY_DEFAULT` 50, `ENC_UPPER` 21, `LIB_DEFAULT` 18, `COUNT_DEFAULT` 15, `SEVERITY_VALIDATED` 15, `ENSURE_STORAGE` 14, `FINGERPRINT_STABLE` 14, `ENSURE_NONE` 12, `ENV_LAYOUT` 12, `RECURSION_SLACK` 10, `DEAD_INIT` 8, `EDIT_DEFAULT` 8, `UNUSED_VALUE` 8, `GUARD_NONE_INPUT` 6, `TEST_SEAM` 6, `LINENO_ALWAYS` 5, `READ_FILTER` 5, `TB_SECTION` 5, `CHECK_FALSE` 4, `COPY_IGNORE` 4, `SPLIT_EQ` 4, `TMP_NAME` 4, `GIT_DASHDASH` 3, `JSON_INDENT` 3, `KEY_ENCODING` 3, `REVISE_FAILURE_LOG` 3, `TAIL_ON_PASSED` 3, `XCLAIM_JUSTID` 3, `REPRO_VALID_ALREADY_FALSE` 2, `ACTORS_FIRST` 1 |
+| 남긴 공백 | 319 | 0 | `STEP_RECORD_NEW` 59, `ENC_LOCALE` 30, `OUTPUT_KEY` 24, `REVISE_ERROR_PATH` 23, `HINT` 17, `HISTORY_RECORD` 14, `REINDENT` 14, `CHECK_TRUE` 12, `PROMPT_CONTENT` 12, `NORMALIZED_RECORD` 10, `FEEDBACK_TAIL` 9, `CONFIG_CHECK_BOUNDARY` 7, `SEARCH_IN_PROMPT` 7, `COMMENT_RESTORE` 6, `OUTPUT_LIMIT` 5, `REMOVE_COMMENTS` 5, `REPRO_CLASS_TEST` 5, `ENSURE_PROMPT` 4, `RETRY_PENDING_FILTER` 4, `REVISE_STATE` 4, `EDIT_REPLACE_DEFAULT` 3, `FIND_KEY_GUARD` 3, `LOOKUP_COUNT` 3, `PROPOSAL_ROOT_CAUSE` 3, `REPRO_ERROR_LINE` 3, `XADD_EXACT` 3, `ALIAS_SPLIT` 2, `ENSURE_RESULT` 2, `FIND_LEADING_BLANK` 2, `GRADE_DETAIL` 2, `NOTE_ONLY_IN` 2, `REPRO_EMPTY_FEEDBACK` 2, `STALE_TEST_RESULT` 2, `TB_CHAINED` 2, `TRAILING_NEWLINE` 2, `WORKER_TIMING_DEFAULT` 2, `CLEANUP` 1, `FIND_AMBIGUOUS` 1, `LOG_TAIL` 1, `PYTEST_ARGS` 1, `RECURSION_SHORT` 1, `RESULT_OVERWRITE` 1, `SCHEMA_ARG` 1, `TIMEZONE` 1, `TOUCH_MIN_IDLE` 1, `VERIFY_ALL` 1 |
+| 일부러 검사 안 함 (문구) | 123 | 0 | `MSG` 64, `PROMPT_TEXT` 22, `ERROR_DETAIL_TEXT` 16, `STOP_REASON_TEXT` 7, `CLI_OUTPUT` 6, `GIT_IDENTITY` 4, `SUMMARY_DUP` 3, `NOTE_TEXT` 1 |
 <!-- guards-day18:end -->
 
 ### 읽는 법

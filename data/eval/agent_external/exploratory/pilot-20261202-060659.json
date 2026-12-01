@@ -1,0 +1,173 @@
+{
+  "case": "pilot",
+  "mode": "external",
+  "requested_model": "claude-sonnet-5-5",
+  "served_models": [
+    "claude-sonnet-5-5"
+  ],
+  "mixed_models": false,
+  "commit": "ee3637baebdcd3f8e58c435476c90b0854ed7ed2",
+  "index": {
+    "seconds": 5.78,
+    "retrieval": "vector",
+    "encoder_seconds": 95.75,
+    "cache_hits": 65,
+    "cache_misses": 0
+  },
+  "seconds": 37.22,
+  "llm_log": [
+    {
+      "node": "analyze",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 3592,
+      "output_tokens": 628,
+      "latency_s": 5.93,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "repro",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 7897,
+      "output_tokens": 773,
+      "latency_s": 6.1,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "propose",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 8367,
+      "output_tokens": 580,
+      "latency_s": 5.89,
+      "served_model": "claude-sonnet-5-5"
+    }
+  ],
+  "status": "fixed_candidate",
+  "stop_reason": null,
+  "root_cause": {
+    "file": "fin_service/logging_utils.py",
+    "function": "ACCOUNT_DIGITS"
+  },
+  "explanation": "증상: 14자리 계좌번호만 마스킹되지 않고 10~13자리는 정상 마스킹된다. 코드 근거: fin_service/logging_utils.py의 모듈 상수 ACCOUNT_DIGITS가 range(10, 14)로 정의되어 있는데, Python의 range는 끝 값을 포함하지 않아 10~13만 포함한다. 주석, mask_text 문서, DIGIT_RUN_RE(\\d{10,14}), main.py의 검증 메시지는 모두 10~14자리를 의도하므로 range(10, 15)여야 한다. mask_text의 repl은 숫자 개수가 ACCOUNT_DIGITS에 없으면 원문을 그대로 반환하는데, 하이픈이 있는 14자리 계좌는 연속 숫자가 아니어서 이후 DIGIT_RUN_RE에도 걸리지 않아 평문으로 남는다. main.py의 _account_digits도 같은 상수를 써서 14자리 입력을 거부하는 부수 영향이 있는데, 상수를 고치면 함께 해소된다. 결론: 원인은 ACCOUNT_DIGITS 상수의 상한 off-by-one이며 최소 수정으로 range(10, 15)로 바꾼다.",
+  "edits": [
+    {
+      "file": "fin_service/logging_utils.py",
+      "find": "ACCOUNT_DIGITS = range(10, 14)",
+      "replace": "ACCOUNT_DIGITS = range(10, 15)"
+    }
+  ],
+  "diff": "diff --git a/fin_service/logging_utils.py b/fin_service/logging_utils.py\nindex 841f62e..1f7e4e4 100644\n--- a/fin_service/logging_utils.py\n+++ b/fin_service/logging_utils.py\n@@ -18,7 +18,7 @@ RECENT_LOGS: deque[dict[str, Any]] = deque(maxlen=50)\n \n # \\b 는 한글을 단어 문자로 취급해서 \"…789012로\" 같은 조사 붙은 계좌를 놓친다 → 숫자 전후방 탐색 사용\n ACCOUNT_RE = re.compile(r\"(?<!\\d)\\d{2,6}-\\d{2,6}-\\d{2,8}(?!\\d)\")\n-ACCOUNT_DIGITS = range(10, 14)  # 계좌번호는 숫자 10~14자리. 날짜(8자리) 등은 제외\n+ACCOUNT_DIGITS = range(10, 15)  # 계좌번호는 숫자 10~14자리. 날짜(8자리) 등은 제외\n \n \n def mask_account(account: str) -> str:\ndiff --git a/tests/test_repro_incident.py b/tests/test_repro_incident.py\nnew file mode 100644\nindex 0000000..b6c5f3b\n--- /dev/null\n+++ b/tests/test_repro_incident.py\n@@ -0,0 +1,20 @@\n+from fin_service.logging_utils import mask_text, ACCOUNT_DIGITS\n+\n+\n+def test_account_digits_includes_14():\n+    assert 10 in ACCOUNT_DIGITS\n+    assert 14 in ACCOUNT_DIGITS\n+    assert 15 not in ACCOUNT_DIGITS\n+\n+\n+def test_mask_text_masks_14_digit_hyphenated_account():\n+    text = \"계좌 1234-5678-901234 로 이체\"\n+    masked = mask_text(text)\n+    assert \"1234-5678-901234\" not in masked\n+    assert \"****-****-**1234\" in masked\n+\n+\n+def test_mask_text_still_masks_13_digit_hyphenated_account():\n+    masked = mask_text(\"계좌 123-4567-890123 입니다\")\n+    assert \"123-4567-890123\" not in masked\n+    assert \"***-****-**0123\" in masked\n",
+  "repro_valid": true,
+  "repro_attempts": 1,
+  "repro_revised": false,
+  "attempts": 1,
+  "test_result": {
+    "status": "passed",
+    "summary": "195 passed in 0.71s",
+    "failed": [],
+    "sandbox": "bwrap"
+  },
+  "steps": [
+    {
+      "node": "gather",
+      "seconds": 16.23,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "code_hits": [
+        "fin_service/main.py::_account_digits",
+        "fin_service/logging_utils.py::mask_account",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/alerts.py::scrub",
+        "fin_service/logging_utils.py::<module>"
+      ],
+      "knowledge_hits": [
+        "RB-04-personal-data-exposure#1",
+        "architecture-overview#2",
+        "RB-04-personal-data-exposure#4",
+        "PM-2026-01-debug-log-exposure#1",
+        "PM-2026-01-debug-log-exposure#5"
+      ],
+      "base_status": "passed",
+      "base_summary": "192 passed in 1.18s"
+    },
+    {
+      "node": "analyze",
+      "seconds": 5.96,
+      "llm_calls": 1,
+      "prompt_tokens": 3592,
+      "output_tokens": 628,
+      "llm_seconds": 5.93,
+      "parse_error": null
+    },
+    {
+      "node": "read",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "files": [
+        "fin_service/logging_utils.py",
+        "fin_service/main.py",
+        "fin_service/alerts.py"
+      ],
+      "skipped": []
+    },
+    {
+      "node": "repro",
+      "seconds": 7.21,
+      "llm_calls": 1,
+      "prompt_tokens": 7897,
+      "output_tokens": 773,
+      "valid": true,
+      "status": "failed",
+      "reason": "",
+      "test_code": "from fin_service.logging_utils import mask_text, ACCOUNT_DIGITS\n\n\ndef test_account_digits_includes_14():\n    assert 10 in ACCOUNT_DIGITS\n    assert 14 in ACCOUNT_DIGITS\n    assert 15 not in ACCOUNT_DIGITS\n\n\ndef test_mask_text_masks_14_digit_hyphenated_account():\n    text = \"계좌 1234-5678-901234 로 이체\"\n    masked = mask_text(text)\n    assert \"1234-5678-901234\" not in masked\n    assert \"****-****-**1234\" in masked\n\n\ndef test_mask_text_still_masks_13_digit_hyphenated_account():\n    masked = mask_text(\"계좌 123-4567-890123 입니다\")\n    assert \"123-4567-890123\" not in masked\n    assert \"***-****-**0123\" in masked\n",
+      "llm_seconds": 6.1,
+      "parse_error": null
+    },
+    {
+      "node": "propose",
+      "seconds": 5.95,
+      "llm_calls": 1,
+      "prompt_tokens": 8367,
+      "output_tokens": 580,
+      "llm_seconds": 5.89,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.01,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 1.78,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "passed",
+      "summary": "195 passed in 0.71s",
+      "passed_count": 195,
+      "expected_count": 195
+    }
+  ],
+  "totals": {
+    "llm_calls": 3,
+    "prompt_tokens": 19856,
+    "output_tokens": 1981,
+    "seconds": 37.14
+  },
+  "policy_denied": [],
+  "hidden_grade": {
+    "passed": true,
+    "tests_passed": 195,
+    "tests_expected": 195,
+    "failed": []
+  }
+}

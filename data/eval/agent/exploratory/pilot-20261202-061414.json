@@ -1,0 +1,174 @@
+{
+  "case": "pilot",
+  "tools": "guarded",
+  "repro_revision": false,
+  "tolerant_find": true,
+  "model": "qwen3.5:9b",
+  "commit": "ee3637baebdcd3f8e58c435476c90b0854ed7ed2",
+  "index": {
+    "seconds": 2.11,
+    "retrieval": "vector",
+    "encoder_seconds": 7.84,
+    "cache_hits": 65,
+    "cache_misses": 0
+  },
+  "status": "failed",
+  "stop_reason": "재시도 상한(3회) 소진",
+  "root_cause": {
+    "file": "fin_service/logging_utils.py",
+    "function": "ACCOUNT_DIGITS"
+  },
+  "explanation": "증상: 14 자리 계좌번호가 마스킹되지 않음. 코드 분석: `fin_service/logging_utils.py` 의 `ACCOUNT_RE` 는 하이픈 패턴을 요구하므로 하이픈 없는 14 자리 계좌는 매칭 안 됨. `DIGIT_RUN_RE` 는 `\b` 대신 음수 경계 (`(?<!\n)`) 를 사용하여 숫자 전후방 탐색을 하지만, 패턴이 `\n{10,14}` 로 정의되어 있어 14 자리 전체를 포착해야 함. 그러나 현재 `ACCOUNT_DIGITS = range(10, 14)` 는 10~13 을 의미하므로 14 를 포함하지 않아 `mask_account` 함수에서 14 자리 계좌를 처리하지 못함. 결론: `fin_service/logging_utils.py` 의 `ACCOUNT_DIGITS` 상수를 `range(10, 15)` 로 수정하여 14 자리를 포함해야 함.",
+  "edits": [
+    {
+      "file": "fin_service/logging_utils.py",
+      "find": "ACCOUNT_DIGITS = range(10, 14)",
+      "replace": "ACCOUNT_DIGITS = range(10, 15)"
+    }
+  ],
+  "diff": null,
+  "repro_valid": true,
+  "repro_attempts": 1,
+  "repro_revised": false,
+  "attempts": 3,
+  "test_result": {
+    "status": "failed",
+    "summary": "1 failed, 192 passed in 1.15s",
+    "failed": [
+      "tests/test_repro_incident.py::test_mask_14_digit_account"
+    ],
+    "sandbox": "bwrap"
+  },
+  "steps": [
+    {
+      "node": "gather",
+      "seconds": 2.09,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "code_hits": [
+        "fin_service/main.py::_account_digits",
+        "fin_service/logging_utils.py::mask_account",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/alerts.py::scrub",
+        "fin_service/logging_utils.py::<module>"
+      ],
+      "knowledge_hits": [
+        "RB-04-personal-data-exposure#1",
+        "architecture-overview#2",
+        "RB-04-personal-data-exposure#4",
+        "PM-2026-01-debug-log-exposure#1",
+        "PM-2026-01-debug-log-exposure#5"
+      ],
+      "base_status": "passed",
+      "base_summary": "192 passed in 0.77s"
+    },
+    {
+      "node": "analyze",
+      "seconds": 82.16,
+      "llm_calls": 1,
+      "prompt_tokens": 1904,
+      "output_tokens": 349,
+      "llm_seconds": 82.16,
+      "parse_error": null
+    },
+    {
+      "node": "read",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "files": [
+        "fin_service/logging_utils.py",
+        "fin_service/main.py",
+        "fin_service/alerts.py"
+      ],
+      "skipped": []
+    },
+    {
+      "node": "repro",
+      "seconds": 18.27,
+      "llm_calls": 1,
+      "prompt_tokens": 4619,
+      "output_tokens": 529,
+      "valid": true,
+      "status": "failed",
+      "reason": "",
+      "test_code": "def test_mask_14_digit_account():\n    from fin_service.logging_utils import mask_text\n    \n    # 14 자리 계좌번호 (하이픈 없음)\n    account_no_hyphen = \"12345678901234\"\n    masked = mask_text(account_no_hyphen)\n    assert masked == \"************34\", f\"14 자리 계좌 마스킹 실패: {masked}\"\n    \n    # 14 자리 계좌번호 (하이픈 있음, 예: 10-20-30-40-50 형식)\n    account_with_hyphen = \"1234-5678-9012-34\"\n    masked_hyphen = mask_text(account_with_hyphen)\n    assert masked_hyphen == \"************34\", f\"14 자리 하이픈 계좌 마스킹 실패: {masked_hyphen}\"\n    \n    # 13 자리 계좌번호는 정상 마스킹\n    account_13 = \"1234567890123\"\n    masked_13 = mask_text(account_13)\n    assert masked_13 == \"************23\", f\"13 자리 계좌 마스킹 실패: {masked_13}\"\n    \n    # 15 자리 계좌번호는 정상 마스킹 (과잉 마스킹 허용)",
+      "llm_seconds": 5.76,
+      "parse_error": null
+    },
+    {
+      "node": "propose",
+      "seconds": 3.59,
+      "llm_calls": 1,
+      "prompt_tokens": 4925,
+      "output_tokens": 333,
+      "llm_seconds": 3.59,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.02,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": false,
+      "error": "edit0: find 문자열이 0번 나옴 (fin_service/logging_utils.py). 정확히 한 번 나오는 부분을 그대로 복사할 것\n가장 비슷한 실제 줄 (43행): DIGIT_RUN_RE = re.compile(r\"(?<!\\d)\\d{10,14}(?!\\d)\")\n주석은 빼고 코드 부분만 find에 넣으면 실수가 줄어든다"
+    },
+    {
+      "node": "propose",
+      "seconds": 37.37,
+      "llm_calls": 1,
+      "prompt_tokens": 5143,
+      "output_tokens": 4096,
+      "llm_seconds": 37.37,
+      "parse_error": "JSON 오류: Invalid \\uXXXX escape: line 1 column 5198 (char 5197)"
+    },
+    {
+      "node": "apply",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": false,
+      "error": "수정안이 비어 있음"
+    },
+    {
+      "node": "propose",
+      "seconds": 2.98,
+      "llm_calls": 1,
+      "prompt_tokens": 4984,
+      "output_tokens": 280,
+      "llm_seconds": 2.98,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.01,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 2.27,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "failed",
+      "summary": "1 failed, 192 passed in 1.15s",
+      "passed_count": 192,
+      "expected_count": 193
+    }
+  ],
+  "totals": {
+    "llm_calls": 5,
+    "prompt_tokens": 21575,
+    "output_tokens": 5587,
+    "seconds": 148.76
+  },
+  "policy_denied": [],
+  "hidden_grade": null
+}

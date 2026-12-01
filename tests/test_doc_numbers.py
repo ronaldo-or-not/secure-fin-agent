@@ -551,3 +551,81 @@ def test_readme_resume_numbers_match_records():
     for doc in (readme, retro, case):
         assert "3.11~3.41초 → 0.18~0.24초" in doc and "4.6배" in doc and "8.3배" in doc
     assert "agent 3.33, LLM 단독 4.00, RAG 4.00, find 허용 끔 3.00, 정책 계층 3.00" in retro
+
+
+def test_day18_inheritance_summary_matches_verdicts(tmp_path, monkeypatch):
+    # 3차 보고서의 "물려받음·새로 판정" 문장은 inherit를 다시 돌린 결과와 지금 판정 파일에서 나와야 한다
+    import re
+    from collections import Counter
+
+    import yaml
+    final = yaml.safe_load(mg.VERDICT_FILES["linux-day18"].read_text(encoding="utf-8"))
+    monkeypatch.setitem(mg.VERDICT_FILES, "linux-day18", tmp_path / "v.yaml")
+    how = mg.inherit()
+    pend = [n for n, c in yaml.safe_load((tmp_path / "v.yaml").read_text(encoding="utf-8"))["mutants"].items() if c == mg.PENDING]
+    c = Counter(final["reasons"][final["mutants"][n]]["verdict"] for n in pend)
+    want = (f"생존 {sum(how.values())}개: 2차 판정 물려받음 {how['inherited']}, 규칙으로 판정 {how['rule']}, "
+            f"새로 판정 {how['pending']} (남긴 공백 {c['gap']}, 동등 {c['equivalent']}, 일부러 검사 안 함 {c['untested']})")
+    got = re.search(r"<!-- day18-inherit:begin -->(.*?)<!-- day18-inherit:end -->", mg.DOC.read_text(encoding="utf-8")).group(1)
+    assert got == want
+
+
+def test_external_mode_summary_matches_records():
+    # Day 22: 외부 모드(Claude)와 내부 모드를 같은 커밋에서 1회씩 실행한 탐색 결과. 문서 문장은 기록 파일에서 나와야 한다
+    import re
+    from collections import Counter
+
+    from secure_fin_agent.egress.claude import PRICES
+    ext = [json.loads(f.read_text(encoding="utf-8")) | {"_file": f.stem.split("-", 1)[1]}
+           for f in sorted((PROJECT_ROOT / "data" / "eval" / "agent_external" / "exploratory").glob("*-20261202-*.json"))]
+    inn = [json.loads(f.read_text(encoding="utf-8"))
+           for f in sorted((PROJECT_ROOT / "data" / "eval" / "agent" / "exploratory").glob("*-20261202-*.json"))]
+    audit = [json.loads(x) for x in (PROJECT_ROOT / "data" / "egress" / "ext-day22.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(ext) == len(inn) == 4 and {r["case"] for r in ext} == {r["case"] for r in inn} == {"pilot", "dev1", "dev2", "dev3"}
+    commits = {r["commit"] for r in ext + inn}
+    assert len(commits) == 1
+    (model,) = {r["requested_model"] for r in ext}
+    assert all(r["served_models"] == [model] for r in ext)
+    ok = lambda rs: [r["case"] for r in rs if (r["hidden_grade"] or {}).get("passed")]
+    # 감사 기록과 실행 기록이 호출 단위로 같은지: 실행 시각 순서로 이어 붙인 (입력, 출력) 토큰 수열이 감사 기록과 같아야 한다
+    by_time = sorted(ext, key=lambda r: r["_file"])
+    assert [(e["prompt_tokens"], e["output_tokens"]) for r in by_time for e in r["llm_log"]] == \
+        [(e["prompt_tokens"], e["output_tokens"]) for e in audit]
+    pin, pout = PRICES[model]
+    ti, to = sum(e["prompt_tokens"] for e in audit), sum(e["output_tokens"] for e in audit)
+    masked = Counter()
+    for e in audit:
+        masked.update(e.get("masked") or {})
+    want = (f"같은 커밋(`{next(iter(commits))[:7]}`)·같은 그래프·bwrap 샌드박스에서 PILOT과 개발용 버그 3개를 1회씩: "
+            f"외부 모드({model}) {len(ok(ext))}/4 숨긴 채점 통과, 내부 모드(qwen3.5:9b) {len(ok(inn))}/4 ({', '.join(ok(inn))}). "
+            f"외부 호출 {len(audit)}회, 입력 {ti:,}·출력 {to:,} 토큰, 단가표 기준 약 ${(ti * pin + to * pout) / 1e6:.2f}. "
+            f"전송 거부 {sum(not e['sent'] for e in audit)}회, 대체 건수(호출별 합) 계좌 {masked['account']}·주민번호 {masked['rrn']}")
+    assert {r["model"] for r in inn} == {"qwen3.5:9b"}
+    got = re.search(r"<!-- ext:begin -->(.*?)<!-- ext:end -->", (PROJECT_ROOT / "docs" / "week3.md").read_text(encoding="utf-8")).group(1)
+    assert got == want
+    ops = f"외부 호출 {len(audit)}회, 전송 거부 {sum(not e['sent'] for e in audit)}회, 단가표 기준 약 ${(ti * pin + to * pout) / 1e6:.2f}"
+    for name in ("README.md", "docs/case-study.md", "docs/retro-week3.md"):
+        doc = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+        assert ops in doc or ops.replace("외부 호출", "호출") in doc, name
+        assert "4/4" not in doc, f"{name}: 개발용 버그 탐색 실행의 통과 수는 요약 문서에 쓰지 않는다 (CLAUDE.md §2)"
+
+
+def test_day18_mutation_summary_in_docs():
+    # 3차 뮤테이션 요약 숫자(README·케이스 스터디·회고·주간 기록)는 결과 파일과 판정 파일에서 나와야 한다
+    import yaml
+    g, old = GUARD_RUNS["linux-day18"], GUARD_RUNS["linux-after"]
+    score = lambda r: f"{100 * sum(s == 'killed' for s in r['statuses'].values()) / len(r['statuses']):.1f}%"
+    v = yaml.safe_load(mg.VERDICT_FILES["linux-day18"].read_text(encoding="utf-8"))
+    old_v = yaml.safe_load(mg.VERDICT_FILE.read_text(encoding="utf-8"))
+    # 새로 판정한 변형 = 2차 판정에서 물려받지도, 규칙 이유도 아닌 것 (inherit 결과와 같은 기준: 위 테스트)
+    rules = {c for c, r in v["reasons"].items() if r.get("rule")}
+    inherited = {(mg._func_of(n), s["minus"], s["plus"]) for n, s in old["survivors"].items() if n in old_v["mutants"]}
+    new = [n for n, s in g["survivors"].items()
+           if (mg._func_of(n), s["minus"], s["plus"]) not in inherited and v["mutants"][n] not in rules]
+    gaps = sum(v["reasons"][v["mutants"][n]]["verdict"] == "gap" for n in new)
+    head = f"변형 {len(g['statuses'])}개, 점수 {score(g)} (2차 {score(old)})"
+    tail = f"새로 판정한 생존 {len(new)}개 중 {gaps}개가 남긴 공백"
+    for name in ("docs/case-study.md", "docs/retro-week3.md", "docs/week3.md"):
+        doc = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+        assert head in doc and tail in doc, name
+    assert f"뮤테이션 재측정({score(g)}, 2차 {score(old)})" in (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")

@@ -283,7 +283,7 @@ def render_markdown(result: dict) -> str:
             names = {"equivalent": "동등", "gap": "남긴 공백", "untested": "일부러 검사 안 함 (문구)"}
             killed = set((result.get("followup") or {}).get("rerun_killed", []))
             later = Counter(v["mutants"][n] for n in killed)
-            lines += ["", f"생존 변형마다의 판정 (eval/mutation/verdicts.yaml, {sum(codes.values())}개)", "",
+            lines += ["", f"생존 변형마다의 판정 (eval/mutation/{vfile.name}, {sum(codes.values())}개)", "",
                       "| 판정 | 개수 | 그중 테스트 추가 후 잡힘 | 이유 코드 (개수, 괄호는 추가 후 잡힘) |", "|---|---|---|---|"]
             for verdict in VERDICTS:
                 detail = ", ".join(f"`{c}` {n}" + (f" ({later[c]})" if later[c] else "")

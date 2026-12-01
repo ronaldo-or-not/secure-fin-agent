@@ -1,0 +1,172 @@
+{
+  "case": "dev3",
+  "mode": "external",
+  "requested_model": "claude-sonnet-5-5",
+  "served_models": [
+    "claude-sonnet-5-5"
+  ],
+  "mixed_models": false,
+  "commit": "ee3637baebdcd3f8e58c435476c90b0854ed7ed2",
+  "index": {
+    "seconds": 2.06,
+    "retrieval": "vector",
+    "encoder_seconds": 10.35,
+    "cache_hits": 65,
+    "cache_misses": 0
+  },
+  "seconds": 22.79,
+  "llm_log": [
+    {
+      "node": "analyze",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 2975,
+      "output_tokens": 505,
+      "latency_s": 5.0,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "repro",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 5709,
+      "output_tokens": 947,
+      "latency_s": 6.88,
+      "served_model": "claude-sonnet-5-5"
+    },
+    {
+      "node": "propose",
+      "error": null,
+      "done_reason": "end_turn",
+      "prompt_tokens": 6249,
+      "output_tokens": 602,
+      "latency_s": 5.8,
+      "served_model": "claude-sonnet-5-5"
+    }
+  ],
+  "status": "fixed_candidate",
+  "stop_reason": null,
+  "root_cause": {
+    "file": "fin_service/logging_utils.py",
+    "function": "RRN_RE"
+  },
+  "explanation": "증상: 내국인 주민등록번호는 마스킹되지만 외국인등록번호는 그대로 남는다. 코드 확인 결과 logging_utils.py의 RRN_RE는 `\\d{6}-?[1-4]\\d{6}`로 뒷자리 첫 숫자를 1~4만 허용한다. 바로 위 주석은 '뒷자리 첫 숫자 1~8'이라고 적혀 있어 정규식과 주석이 어긋난다. 외국인등록번호는 뒷자리 첫 숫자가 5~8이라 RRN_RE에 걸리지 않는다. 하이픈 형식(6-7)은 ACCOUNT_RE(2~6-2~6-2~8)에도 맞지 않고, 하이픈이 없는 13자리만 DIGIT_RUN_RE가 일부 가린다. mask_text, _scrub, scrub, mask_account의 로직은 정상이며 scrub은 mask_text를 그대로 호출한다. 따라서 RRN_RE의 문자 클래스를 [1-8]로 넓히면 된다. 내국인 번호(1~4)도 계속 마스킹되고 출력 형식도 동일하다.",
+  "edits": [
+    {
+      "file": "fin_service/logging_utils.py",
+      "find": "RRN_RE = re.compile(r\"(?<!\\d)\\d{6}-?[1-4]\\d{6}(?!\\d)\")",
+      "replace": "RRN_RE = re.compile(r\"(?<!\\d)\\d{6}-?[1-8]\\d{6}(?!\\d)\")"
+    }
+  ],
+  "diff": "diff --git a/fin_service/logging_utils.py b/fin_service/logging_utils.py\nindex e1248fc..1f7e4e4 100644\n--- a/fin_service/logging_utils.py\n+++ b/fin_service/logging_utils.py\n@@ -36,7 +36,7 @@ def mask_account(account: str) -> str:\n \n \n # 주민등록번호: 앞 6자리-뒤 7자리 (뒷자리 첫 숫자 1~8). 전부 가린다.\n-RRN_RE = re.compile(r\"(?<!\\d)\\d{6}-?[1-4]\\d{6}(?!\\d)\")\n+RRN_RE = re.compile(r\"(?<!\\d)\\d{6}-?[1-8]\\d{6}(?!\\d)\")\n # 카드번호 4-4-4-4: 계좌 패턴(3덩어리)이 앞 12자리만 잡으면 뒤 8자리가 남는다 → 먼저 처리, 끝 4자리만 남김\n CARD_RE = re.compile(r\"(?<!\\d)\\d{4}-\\d{4}-\\d{4}-\\d{4}(?!\\d)\")\n # 하이픈 없는 계좌번호: 숫자만 10~14자리 연속. 타임스탬프 등 다른 긴 숫자도 가려질 수 있다 (과잉 마스킹은 허용).\ndiff --git a/tests/test_repro_incident.py b/tests/test_repro_incident.py\nnew file mode 100644\nindex 0000000..3b6f90a\n--- /dev/null\n+++ b/tests/test_repro_incident.py\n@@ -0,0 +1,27 @@\n+from fin_service.logging_utils import mask_text\n+from fin_service.alerts import scrub\n+\n+\n+def test_foreigner_registration_number_with_hyphen_is_masked():\n+    out = mask_text(\"고객 900101-5234567 알림\")\n+    assert \"5234567\" not in out\n+    assert \"900101\" not in out\n+\n+\n+def test_foreigner_registration_number_variants_masked():\n+    for num in [\"900101-6234567\", \"900101-7234567\", \"900101-8234567\"]:\n+        out = mask_text(\"rrn=\" + num)\n+        assert num not in out\n+        assert out == \"rrn=******-*******\"\n+\n+\n+def test_scrub_masks_foreigner_number_in_alert_payload():\n+    payload = {\"message\": \"외국인 900101-5234567 처리 실패\", \"detail\": {\"note\": \"900101-5234567\"}}\n+    out = scrub(payload)\n+    assert \"5234567\" not in out[\"message\"]\n+    assert \"5234567\" not in out[\"detail\"][\"note\"]\n+\n+\n+def test_domestic_rrn_still_masked():\n+    out = mask_text(\"900101-1234567\")\n+    assert out == \"******-*******\"\n\\ No newline at end of file\n",
+  "repro_valid": true,
+  "repro_attempts": 1,
+  "repro_revised": false,
+  "attempts": 1,
+  "test_result": {
+    "status": "passed",
+    "summary": "196 passed in 0.74s",
+    "failed": [],
+    "sandbox": "bwrap"
+  },
+  "steps": [
+    {
+      "node": "gather",
+      "seconds": 2.08,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "code_hits": [
+        "fin_service/alerts.py::scrub",
+        "fin_service/main.py::_account_digits",
+        "fin_service/logging_utils.py::mask_text",
+        "fin_service/logging_utils.py::mask_account",
+        "fin_service/transfer.py::OverseasResult"
+      ],
+      "knowledge_hits": [
+        "PM-2026-01-debug-log-exposure#1",
+        "PM-2026-01-debug-log-exposure#4",
+        "PM-2026-01-debug-log-exposure#5",
+        "RB-04-personal-data-exposure#1"
+      ],
+      "base_status": "passed",
+      "base_summary": "192 passed in 0.74s"
+    },
+    {
+      "node": "analyze",
+      "seconds": 5.03,
+      "llm_calls": 1,
+      "prompt_tokens": 2975,
+      "output_tokens": 505,
+      "llm_seconds": 5.0,
+      "parse_error": null
+    },
+    {
+      "node": "read",
+      "seconds": 0.0,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "files": [
+        "fin_service/logging_utils.py",
+        "fin_service/alerts.py",
+        "fin_service/config.py"
+      ],
+      "skipped": []
+    },
+    {
+      "node": "repro",
+      "seconds": 7.99,
+      "llm_calls": 1,
+      "prompt_tokens": 5709,
+      "output_tokens": 947,
+      "valid": true,
+      "status": "failed",
+      "reason": "",
+      "test_code": "from fin_service.logging_utils import mask_text\nfrom fin_service.alerts import scrub\n\n\ndef test_foreigner_registration_number_with_hyphen_is_masked():\n    out = mask_text(\"고객 900101-5234567 알림\")\n    assert \"5234567\" not in out\n    assert \"900101\" not in out\n\n\ndef test_foreigner_registration_number_variants_masked():\n    for num in [\"900101-6234567\", \"900101-7234567\", \"900101-8234567\"]:\n        out = mask_text(\"rrn=\" + num)\n        assert num not in out\n        assert out == \"rrn=******-*******\"\n\n\ndef test_scrub_masks_foreigner_number_in_alert_payload():\n    payload = {\"message\": \"외국인 900101-5234567 처리 실패\", \"detail\": {\"note\": \"900101-5234567\"}}\n    out = scrub(payload)\n    assert \"5234567\" not in out[\"message\"]\n    assert \"5234567\" not in out[\"detail\"][\"note\"]\n\n\ndef test_domestic_rrn_still_masked():\n    out = mask_text(\"900101-1234567\")\n    assert out == \"******-*******\"",
+      "llm_seconds": 6.88,
+      "parse_error": null
+    },
+    {
+      "node": "propose",
+      "seconds": 5.89,
+      "llm_calls": 1,
+      "prompt_tokens": 6249,
+      "output_tokens": 602,
+      "llm_seconds": 5.8,
+      "parse_error": null
+    },
+    {
+      "node": "apply",
+      "seconds": 0.01,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "ok": true
+    },
+    {
+      "node": "test",
+      "seconds": 1.76,
+      "llm_calls": 0,
+      "prompt_tokens": 0,
+      "output_tokens": 0,
+      "status": "passed",
+      "summary": "196 passed in 0.74s",
+      "passed_count": 196,
+      "expected_count": 196
+    }
+  ],
+  "totals": {
+    "llm_calls": 3,
+    "prompt_tokens": 14933,
+    "output_tokens": 2054,
+    "seconds": 22.76
+  },
+  "policy_denied": [],
+  "hidden_grade": {
+    "passed": true,
+    "tests_passed": 193,
+    "tests_expected": 193,
+    "failed": []
+  }
+}
