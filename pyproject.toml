@@ -26,6 +26,8 @@ dependencies = [
 
 [project.optional-dependencies]
 agent = ["langgraph>=1.2,<2"]
+# 외부 모드(상용 LLM API)용. Mac의 관문 프로세스에만 설치한다. 폐쇄망 서버는 설치하지 않는다 (make setup은 agent만).
+external = ["anthropic>=1,<2"]
 
 [dependency-groups]
 dev = [

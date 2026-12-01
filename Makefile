@@ -1,9 +1,12 @@
 COMPOSE := docker compose -f docker/compose.yaml
 TODAY := $(shell date +%Y%m%d)
 
-.PHONY: setup hooks test lint check airgap-up airgap-down airgap-check bundle-key export import check-server sync-server transfer
+.PHONY: setup setup-external hooks test lint check airgap-up airgap-down airgap-check bundle-key export import check-server sync-server transfer
 
-setup: hooks      ## 개발 환경 구성
+setup: hooks      ## 개발 환경 구성 (폐쇄망: 외부 API SDK 제외)
+	uv sync --extra agent
+
+setup-external: hooks   ## [Mac] 외부 모드 관문용: 외부 API SDK 포함
 	uv sync --all-extras
 
 hooks:            ## 커밋 관문 설치: 모든 커밋 전에 scripts/check.sh 실행 (.githooks/pre-commit)
