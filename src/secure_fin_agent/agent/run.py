@@ -1,6 +1,7 @@
-"""[서버] Agent를 PILOT 작업 공간에서 끝까지 돌린다 (형식·흐름 확인용, 결과는 exploratory/).
+"""[서버] Agent를 PILOT 또는 개발용 버그 작업 공간에서 끝까지 돌린다 (개발용, 결과는 exploratory/).
 
     python -m secure_fin_agent.agent.run pilot [--retrieval vector|bm25]
+    python -m secure_fin_agent.agent.run dev --id dev1 [--tools guarded|plain]     # Day 16 개발용 버그 (agent/devbugs.py)
 
 평가 시나리오 11개 측정은 Day 11에 관문(커밋·설계 검토 기록)을 거쳐서만 한다. 이 스크립트는 PILOT만 받는다.
 """
@@ -45,23 +46,42 @@ def build_search(ws: Path, retrieval: str):
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("case", choices=["pilot"])
+    p.add_argument("case", choices=["pilot", "dev"])
+    p.add_argument("--id", help="dev: 개발용 버그 id")
+    p.add_argument("--tools", default="guarded", choices=["guarded", "plain"], help="정책 계층(Day 13) 포함 여부")
+    p.add_argument("--revision", action="store_true", help="재현 테스트 다시 쓰기(Day 16, 기본 꺼짐) 켜기")
+    p.add_argument("--strict-find", action="store_true", help="주석·공백만 다른 find 허용(Day 16, 기본 켜짐) 끄기")
     p.add_argument("--retrieval", default="vector", choices=["vector", "bm25"])
     p.add_argument("--max-attempts", type=int, default=3)
     args = p.parse_args(argv)
 
     host = load_settings()["llm"]["host"]
+    from secure_fin_agent.agent.devbugs import BY_ID, grade_dev, prepare_dev
+    from secure_fin_agent.agent.policy import GuardedTools
+
+    if args.case == "dev" and args.id not in BY_ID:
+        p.error(f"--id는 {sorted(BY_ID)} 중 하나")
     with tempfile.TemporaryDirectory() as tmp:
-        ws = prepare_pilot(Path(tmp) / "ws")
+        ws = prepare_pilot(Path(tmp) / "ws") if args.case == "pilot" else prepare_dev(args.id, Path(tmp) / "ws")
+        symptom = PILOT["symptom"] if args.case == "pilot" else BY_ID[args.id]["symptom"]
         index, index_stats = build_search(ws, args.retrieval)
-        tools = AgentTools(ws, search=index, sandbox_backend="bwrap")
-        result = run_agent(PILOT["symptom"], ollama(host), tools, max_attempts=args.max_attempts)
-        graded = grade_pilot(ws, sandbox_backend="bwrap") if result["diff"] else None
+        cls = GuardedTools if args.tools == "guarded" else AgentTools
+        tools = cls(ws, search=index, sandbox_backend="bwrap", tolerant_find=not args.strict_find)
+        result = run_agent(symptom, ollama(host), tools, max_attempts=args.max_attempts, repro_revision=args.revision)
+        if args.tools == "guarded":
+            result["policy_denied"] = [d.as_dict() for d in tools.decisions if not d.allowed]
+        if not result["diff"]:
+            graded = None
+        elif args.case == "pilot":
+            graded = grade_pilot(ws, sandbox_backend="bwrap")
+        else:
+            graded = grade_dev(args.id, ws, sandbox_backend="bwrap")
     commit = subprocess.run(["git", "rev-parse", "HEAD"], check=False, cwd=PROJECT_ROOT, capture_output=True, text=True).stdout.strip()
-    record = {"case": "pilot", "model": MODEL, "commit": commit or None, "index": index_stats, **result,
+    case = args.case if args.case == "pilot" else args.id
+    record = {"case": case, "tools": args.tools, "repro_revision": args.revision, "tolerant_find": not args.strict_find, "model": MODEL, "commit": commit or None, "index": index_stats, **result,
               "hidden_grade": graded}
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / f"pilot-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    out = OUT_DIR / f"{case}-{time.strftime('%Y%m%d-%H%M%S')}.json"
     out.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({k: record[k] for k in ("status", "stop_reason", "root_cause", "repro_valid", "repro_attempts",
                                               "attempts", "totals", "hidden_grade", "index")}, ensure_ascii=False))

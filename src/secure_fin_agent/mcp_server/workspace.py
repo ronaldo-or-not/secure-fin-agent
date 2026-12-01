@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
 import subprocess
+import tokenize
 from pathlib import Path
 
 MAX_LINES = 400
@@ -141,10 +143,100 @@ def _closest_line(text: str, find: str) -> str:
     if not first or not scored or scored[0][0] < 0.6:
         return ""
     _, n, line = scored[0]
-    return f"\n가장 비슷한 실제 줄 ({n}행): {line.strip()!r}\n주석은 빼고 코드 부분만 find에 넣으면 실수가 줄어든다"
+    # repr로 보여 주면 역슬래시가 두 배로 보이고 모델이 그것을 복사한다 (Day 16 dev3: `\\d` → `\\\\d`). 실제 줄을 그대로 보여 준다
+    return f"\n가장 비슷한 실제 줄 ({n}행): {line.strip()}\n주석은 빼고 코드 부분만 find에 넣으면 실수가 줄어든다"
 
 
-def apply_patch(ws: Workspace, edits: list) -> dict:
+def _split_comment(line: str) -> tuple[str, str]:
+    """한 줄을 (코드, 주석)으로 나눈다. 문자열 안의 #은 주석이 아니다 (tokenize). 한 줄만으로 토큰화가 안 되면 주석 없음으로 본다."""
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(line).readline):
+            if tok.type == tokenize.COMMENT:
+                return line[:tok.start[1]].rstrip(), tok.string
+    except (tokenize.TokenError, SyntaxError, ValueError):   # ValueError: 짝 없는 서로게이트 등 (검토 A2)
+        pass
+    return line.rstrip(), ""
+
+
+def resolve_edit(text: str, find: str, replace: str, *, tolerant: bool = True) -> tuple[str, bool]:
+    """find를 replace로 바꾼 전체 텍스트와 '정규화 일치 여부'를 돌려준다. 적용할 수 없으면 LookupError(나온 횟수).
+
+    1) find가 정확히 한 번 나오면 그대로 바꾼다.
+    2) 정확히 일치하는 곳이 없고 tolerant이면: 줄마다 주석과 앞뒤 공백을 뺀 코드가 연속한 줄 단위로 정확히 한 곳에서 일치할 때만
+       그 줄들을 replace로 바꾼다. 첫 줄 들여쓰기는 달라도 되지만 줄 사이의 상대 들여쓰기는 같아야 한다. find와 replace에 같은 주석이 있으면 파일의 원래 주석으로 되돌린다 (주석을 옮겨 적다 바꾼 것을 퍼뜨리지 않음).
+       코드가 한 글자라도 다르거나, 두 곳 이상이거나, find에 코드 줄이 없으면 거부한다.
+    Day 10에는 "비슷한 줄에 자동 적용하지 않는다"로 정했다 (엉뚱한 곳을 고칠 수 있음). 2)는 비슷한 줄이 아니라 코드가 같은 줄만 받는다.
+    Day 16: 탐색 실행에서 최종 수정안이 적용되지 않은 5건 중 3건이 주석 띄어쓰기만 달랐다.
+    """
+    count = text.count(find) if find else 0
+    if count == 1:
+        return text.replace(find, replace), False
+    if count > 1 or not tolerant or not find:
+        raise LookupError(count)
+    flines = find.split("\n")
+    while flines and not flines[-1].strip():
+        flines.pop()
+    while flines and not flines[0].strip():
+        flines.pop(0)
+    if not flines:
+        raise LookupError(0)   # 공백뿐인 find (검토 A1: IndexError)
+    fparts = [_split_comment(ln) for ln in flines]
+    tlines = text.split("\n")
+    tparts = [_split_comment(ln) for ln in tlines]
+    indent = lambda ln: ln[:len(ln) - len(ln.lstrip())]
+
+    def keys(parts: list[tuple[str, str]]) -> list[str] | None:
+        # 첫 줄의 들여쓰기만 빼고 상대 들여쓰기는 남긴다 (return이 if 블록 밖으로 나오는 수정안을 같은 코드로 보지 않음).
+        # 빈 줄은 빈 줄에만, 주석만 있는 줄은 주석만 있는 줄에만 맞춘다 (검토 A7: 빈 줄이 '# noqa' 같은 줄을 지움)
+        base = indent(parts[0][0])
+        out = []
+        for code, comment in parts:
+            if not code.strip():
+                out.append("#" if comment else "")
+            elif not code.startswith(base):
+                return None
+            else:
+                out.append(" " + code[len(base):])
+        return out
+
+    fkeys = keys(fparts)
+    if not fkeys or fkeys[0] in ("", "#"):
+        raise LookupError(0)   # find 첫 줄이 주석·빈 줄이면 위치를 코드로 정할 수 없다
+    n = len(fkeys)
+    hits = [i for i in range(len(tlines) - n + 1) if keys(tparts[i:i + n]) == fkeys]
+    if len(hits) != 1:
+        raise LookupError(0)
+    i = hits[0]
+    # find와 replace에 같은 주석이 있으면 파일의 원래 주석으로 되돌린다. 토큰 단위로 줄 끝 주석만 바꾼다
+    # (검토 A6: 문자열 치환은 문자열 리터럴 안의 '# tmp'나 '# 10'의 앞부분까지 바꿈)
+    restore = {fc: tc for (_, fc), (_, tc) in zip(fparts, tparts[i:i + n]) if fc and fc != tc}
+    new_lines = []
+    for ln in replace.split("\n"):
+        code, comment = _split_comment(ln)
+        if comment in restore:
+            original = restore[comment]
+            if code.strip():
+                ln = code + ("  " + original if original else "")
+            else:
+                ln = indent(ln) + original
+        new_lines.append(ln)
+    # find 첫 줄의 들여쓰기가 실제와 다르면 replace의 모든 줄을 같은 만큼 옮긴다 (상대 들여쓰기 유지, 검토 A4)
+    f_ind, t_ind = indent(flines[0]), indent(tlines[i])
+    if f_ind != t_ind:
+        if t_ind.startswith(f_ind):
+            extra = t_ind[len(f_ind):]
+            new_lines = [extra + ln if ln.strip() else ln for ln in new_lines]
+        else:
+            cut = f_ind[len(t_ind):] if f_ind.startswith(t_ind) else None
+            if cut is None or any(ln.strip() and not ln.startswith(cut) for ln in new_lines):
+                raise LookupError(0)   # 들여쓰기 문자가 다르거나 옮길 수 없으면 거부
+            new_lines = [ln[len(cut):] if ln.strip() else ln for ln in new_lines]
+    if len(new_lines) > 1 and new_lines[-1] == "":
+        new_lines.pop()   # 바꾸는 범위는 줄 끝 줄바꿈을 포함하지 않으므로 replace 끝의 줄바꿈 하나를 뺀다
+    return "\n".join(tlines[:i] + new_lines + tlines[i + n:]), True
+
+
+def apply_patch(ws: Workspace, edits: list, *, tolerant: bool = True) -> dict:
     """찾아 바꾸기 수정안을 fin_service/ 아래 .py에만 적용한다. 하나라도 실패하면 아무것도 바꾸지 않는다.
 
     find는 파일에서 정확히 한 번 나와야 한다 (애매한 수정 방지). 테스트 파일은 이 툴로 고칠 수 없다.
@@ -154,6 +246,7 @@ def apply_patch(ws: Workspace, edits: list) -> dict:
     if len(edits) > MAX_EDITS:
         raise WorkspaceError(f"수정은 한 번에 {MAX_EDITS}곳까지")
     staged: dict[Path, str] = {}
+    normalized: list[int] = []   # 주석·공백을 빼고 일치시킨 edit 번호 (결과에 남김)
     for i, e in enumerate(edits):
         if not isinstance(e, dict):
             raise WorkspaceError(f"edit{i}: 형식 오류")
@@ -168,15 +261,19 @@ def apply_patch(ws: Workspace, edits: list) -> dict:
             raise WorkspaceError(f"edit{i}: 파일 없음 ({rel!r})")
         text = staged.get(path, path.read_text(encoding="utf-8"))
         find = str(e.get("find", ""))
-        count = text.count(find) if find else 0
-        if count != 1:
+        try:
+            staged[path], fuzzy = resolve_edit(text, find, str(e.get("replace", "")), tolerant=tolerant)
+        except LookupError as err:
+            count = err.args[0]
             hint = _closest_line(text, find) if count == 0 else ""
             raise WorkspaceError(f"edit{i}: find 문자열이 {count}번 나옴 ({rel}). 정확히 한 번 나오는 부분을 그대로 복사할 것"
-                                 + hint)
-        staged[path] = text.replace(find, str(e.get("replace", "")))
+                                 + hint) from None
+        if fuzzy:
+            normalized.append(i)
     for path, text in staged.items():
         path.write_text(text, encoding="utf-8")
-    return {"applied": len(edits), "files": sorted({p.relative_to(ws.root).as_posix() for p in staged})}
+    return {"applied": len(edits), "files": sorted({p.relative_to(ws.root).as_posix() for p in staged}),
+            "normalized": normalized}
 
 
 def write_test(ws: Workspace, rel: str, content: str) -> dict:

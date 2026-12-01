@@ -128,8 +128,13 @@ def ask(messages: list[dict], host: str, model: str = MODEL) -> dict:
             "context_risk": prompt_tokens >= NUM_CTX - NUM_PREDICT}
 
 
-def apply_patch(workspace: Path, edits: list) -> str:
-    """수정안을 적용한다. 성공하면 "applied", 아니면 실패 사유. 하나라도 실패하면 아무것도 바꾸지 않는다."""
+def apply_patch(workspace: Path, edits: list, *, tolerant: bool = True) -> str:
+    """수정안을 적용한다. 성공하면 "applied", 아니면 실패 사유. 하나라도 실패하면 아무것도 바꾸지 않는다.
+
+    find 위치 찾기는 Agent와 같은 함수(workspace.resolve_edit)를 쓴다 (같은 조건 비교, Day 16). Day 11 숫자는 tolerant 없이 쟀다.
+    """
+    from secure_fin_agent.mcp_server.workspace import resolve_edit
+
     if not edits:
         return "no_edits"
     root = (workspace / "fin_service").resolve()
@@ -143,11 +148,10 @@ def apply_patch(workspace: Path, edits: list) -> str:
                 or path.suffix != ".py":
             return f"edit{i}: 허용되지 않거나 없는 파일 {rel!r} (fin_service/ 아래 .py만)"
         text = staged.get(path, path.read_text(encoding="utf-8"))
-        find = str(e.get("find", ""))
-        count = text.count(find) if find else 0
-        if count != 1:
-            return f"edit{i}: find 문자열이 {count}번 나옴 ({rel})"
-        staged[path] = text.replace(find, str(e.get("replace", "")))
+        try:
+            staged[path], _ = resolve_edit(text, str(e.get("find", "")), str(e.get("replace", "")), tolerant=tolerant)
+        except LookupError as err:
+            return f"edit{i}: find 문자열이 {err.args[0]}번 나옴 ({rel})"
     for path, text in staged.items():
         path.write_text(text, encoding="utf-8")
     return "applied"

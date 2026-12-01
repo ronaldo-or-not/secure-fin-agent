@@ -77,7 +77,11 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 
 <!-- guards:stale -->
 > **측정 뒤 코드가 바뀜 (3주차, 재측정 예정: [week3.md](week3.md) Day 18).** 아래 두 결과는 커밋 `6457d7f`의 소스로 잰 것이다.
-> 그 뒤 바뀐 고정 파일: `src/secure_fin_agent/agent/graph.py` (Day 15: 알림 예외 종류로 서비스 코드 안에서 실패하는 재현 테스트도 유효).
+> 그 뒤 바뀐 고정 파일: `src/secure_fin_agent/agent/graph.py` (Day 15: 알림 예외 종류로 서비스 코드 안에서 실패하는 재현 테스트도 유효,
+> Day 16: 같은 수정안 반복 + 재현만 실패 시 재현 테스트를 한 번 다시 쓰는 선택지(기본 꺼짐), 적용 단계에 정규화 일치 여부 기록),
+> `src/secure_fin_agent/mcp_server/workspace.py` (Day 16: 주석·공백만 다른 find를 코드가 같은 한 곳에 적용, 힌트를 repr 없이 표시),
+> `src/secure_fin_agent/orchestrator/worker.py` (Day 17: 처리 중 하트비트, 회수 대기 3분, 처리 실패 시 같은 워커가 30초 뒤 재시도),
+> `src/secure_fin_agent/orchestrator/store.py` (Day 17: 메모를 상태 확인과 같은 트랜잭션으로).
 > 바뀐 부분의 변형은 아래 표에 없다. 문서 대조 테스트가 이 표시와 바뀐 파일 목록을 확인한다.
 
 ### 1차: Mac, 테스트 추가 전 (eval/mutation/guards.json)

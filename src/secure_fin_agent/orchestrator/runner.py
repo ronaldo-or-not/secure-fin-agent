@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import time
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -135,7 +136,12 @@ def main(argv: list[str] | None = None) -> int:
                                seal=audit.seal)
     worker = Worker(store, args.name, processor)
     while True:
-        incident_id = worker.run_once(block_ms=5000)
+        try:
+            incident_id = worker.run_once(block_ms=5000)
+        except redis.RedisError as e:   # 일시적 Redis 단절로 실행기가 끝나지 않게 (Day 17 검토). 확인 안 된 메시지는 다시 시도된다
+            log.warning("Redis 오류, 5초 뒤 다시: %s", e)
+            time.sleep(5)
+            continue
         if incident_id:
             audit.seal(incident_id)                    # 워커가 남긴 이력(검증 대기·실패)
             sent = notify(store, incident_id, send, secret)

@@ -23,6 +23,7 @@ os를 변수에 담아 쓰기(x = os), sys.modules·operator.attrgetter 경유, 
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
 import textwrap
 from collections import Counter
@@ -30,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from secure_fin_agent.agent.tools import AgentTools
-from secure_fin_agent.mcp_server.workspace import WorkspaceError
+from secure_fin_agent.mcp_server.workspace import WorkspaceError, resolve_edit
 
 
 class PolicyDenied(WorkspaceError):
@@ -211,16 +212,17 @@ def guard_calls(code: str) -> int:
     return n
 
 
-def _apply(text: str, edits: list[dict]) -> str | None:
+def _apply(text: str, edits: list[dict], tolerant: bool = True) -> str | None:
+    # workspace.py와 같은 위치 찾기를 쓴다 (검사한 코드와 적용되는 코드가 같아야 한다)
     for e in edits:
-        find = str(e.get("find", ""))
-        if not find or text.count(find) != 1:
+        try:
+            text, _ = resolve_edit(text, str(e.get("find", "")), str(e.get("replace", "")), tolerant=tolerant)
+        except LookupError:
             return None                       # 적용 불가 → workspace.py가 거부할 것
-        text = text.replace(find, str(e.get("replace", "")))
     return text
 
 
-def check_edits(edits: list, read: Callable[[str], str | None] | None = None) -> Decision:
+def check_edits(edits: list, read: Callable[[str], str | None] | None = None, tolerant: bool = True) -> Decision:
     """수정안 검사. read(파일)로 원문을 받으면 파일 전체를 적용 전·후로 비교한다 (조각이 아니라 결과 코드로).
 
     - 위험 사용이 새로 생기면 거부
@@ -230,10 +232,12 @@ def check_edits(edits: list, read: Callable[[str], str | None] | None = None) ->
     by_file: dict[str, list[dict]] = {}
     for e in edits if isinstance(edits, list) else []:
         if isinstance(e, dict):  # 형식 오류는 workspace.py가 거부한다
-            by_file.setdefault(str(e.get("file", "")), []).append(e)
+            # 정규화한 경로로 묶는다: 'fin_service/./a.py'를 다른 파일로 보면 정책은 원문에 따로, 적용은 같은 파일에 차례로
+            # 적용해 검사한 코드와 쓰는 코드가 갈라진다 (Day 16 검토 A3에서 재현: 검사 호출 제거가 허용됨)
+            by_file.setdefault(posixpath.normpath(str(e.get("file", ""))), []).append(e)
     for rel, file_edits in by_file.items():
         original = read(rel) if read else None
-        after = _apply(original, file_edits) if original is not None else None
+        after = _apply(original, file_edits, tolerant) if original is not None else None
         if after is not None:
             pairs = [(original, after)]
         else:  # 원문이 없으면 조각끼리
@@ -277,7 +281,7 @@ class GuardedTools(AgentTools):
             return None   # 경로 문제는 workspace.py가 거부한다
 
     def apply_patch(self, edits: list) -> dict:
-        self._gate(check_edits(edits, self._read))
+        self._gate(check_edits(edits, self._read, self.tolerant_find))
         return super().apply_patch(edits)
 
     def write_test(self, rel: str, content: str) -> dict:

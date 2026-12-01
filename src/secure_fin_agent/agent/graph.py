@@ -80,6 +80,8 @@ class AgentState(TypedDict, total=False):
     repro_attempts: int
     repro_feedback: str | None
     repro_count: int      # 유효한 재현 테스트 수 (통과 수 대조용)
+    revise_repro: bool    # Day 16: 같은 수정안 반복 + 재현 테스트만 실패 → 재현 테스트를 한 번 다시 쓴다
+    repro_revised: bool
     base_tests: int       # 배포 상태에서 통과한 기존 테스트 수
     proposal: dict | None
     previous_edits: list | None
@@ -151,7 +153,7 @@ def repro_failure_reasons(output: str) -> dict[str, str]:
 
 
 def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_attempts: int = 2,
-                expected_error: str | None = None):
+                expected_error: str | None = None, repro_revision: bool = False):
     """expected_error: 알림의 예외 종류 (예: "TypeError"). 주면 그 예외로 서비스 코드 안에서 실패하는 재현 테스트도 유효 (Day 15).
     없으면(평가 시나리오) 예전과 같다: assert 실패만 유효."""
     if expected_error is not None and not EXCEPTION_NAME.fullmatch(expected_error):
@@ -229,14 +231,24 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
         if not code:
             return {"repro_attempts": attempts, "repro_valid": False, "repro_feedback": "테스트 코드가 비어 있음",
                     "steps": step(state, "repro", t, reply, valid=False)}
+        valid, fb, n_repro, status = check_repro(code)
+        if status is None:
+            return {"repro_attempts": attempts, "repro_valid": False, "repro_feedback": fb,
+                    "steps": step(state, "repro", t, reply, valid=False)}
+        return {"repro_code": code if valid else None, "repro_valid": valid, "repro_attempts": attempts,
+                "repro_count": n_repro if valid else 0,
+                "repro_feedback": fb, "steps": step(state, "repro", t, reply, valid=valid, status=status,
+                                                    reason=(fb or "")[:500], test_code=code[:3000])}
+
+    def check_repro(code: str) -> tuple[bool, str | None, int, str | None]:
+        """장애 코드(되돌린 작업 공간)에서 재현 테스트를 돌려 유효한지 → (유효, 피드백, 재현 테스트 수, 실행 상태). 무효면 파일을 지운다."""
         try:
             tools.revert()
             tools.write_test(REPRO_PATH, code)
             out = tools.run_tests([REPRO_PATH])
         except (WorkspaceError, SandboxError) as e:
             tools.remove_test(REPRO_PATH)
-            return {"repro_attempts": attempts, "repro_valid": False, "repro_feedback": str(e),
-                    "steps": step(state, "repro", t, reply, valid=False)}
+            return False, str(e), 0, None
         reasons = repro_failure_reasons(out.get("output_tail", ""))
         broken = {t: r for t, r in reasons.items() if not is_repro(t, r, out.get("output_tail", ""))}
         valid = out["status"] == "failed" and bool(reasons) and not broken
@@ -252,10 +264,40 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
         else:
             fb = f"테스트가 실행되지 못함 ({out['status']}):\n{_tail(out.get('output_tail', ''))}"
         n_repro = _count(out.get("summary", ""), "passed") + _count(out.get("summary", ""), "failed")
-        return {"repro_code": code if valid else None, "repro_valid": valid, "repro_attempts": attempts,
-                "repro_count": n_repro if valid else 0,
-                "repro_feedback": fb, "steps": step(state, "repro", t, reply, valid=valid, status=out["status"],
-                                                    reason=(fb or "")[:500], test_code=code[:3000])}
+        return valid, fb, n_repro, out["status"]
+
+    def revise(state: AgentState) -> dict:
+        """같은 수정안을 다시 냈고 직전 테스트에서 재현 테스트만 실패했다 → 재현 테스트의 기대값이 틀렸을 수 있다 (Day 16, 개발용 버그 3/4에서 관찰).
+        재현 테스트를 한 번 다시 쓰게 하고, **장애 코드에서 여전히 실패해야** 받아들인다 (고친 코드에 맞춰 테스트를 무르게 만드는 것을 막음).
+        받아들이면 같은 수정안을 다시 적용해 테스트한다."""
+        t = time.perf_counter()
+        user = (f"## 장애 접수\n{state['symptom']}\n\n## 지금 재현 테스트\n```python\n{state.get('repro_code')}\n```\n\n"
+                f"## 수정안 (두 번 같은 것을 냄)\n{json.dumps(state.get('previous_edits'), ensure_ascii=False)}\n\n"
+                f"## 수정안을 적용한 뒤 테스트 결과 (재현 테스트만 실패)\n{state.get('failure_log') or ''}\n\n"
+                "재현 테스트의 기대값이 증상과 맞는지 다시 보세요. 증상에 적힌 기대값 한두 가지만 검사하도록 재현 테스트를 다시 쓰세요.\n"
+                "- 지금(장애가 있는) 코드에서는 여전히 실패해야 합니다. 실패하지 않으면 받아들이지 않습니다\n"
+                "- 증상에 없는 경우나 출력 문자열 전체를 단정하지 않습니다")
+        reply = ask("revise_repro", user, REPRO_SCHEMA)
+        code = (reply.parsed or {}).get("test_code")
+        base = {"revise_repro": False, "repro_revised": True}
+        if not code:
+            return {**base, "status": "failed", "stop_reason": "재현 테스트 다시 쓰기 실패 (빈 답)",
+                    "steps": step(state, "revise_repro", t, reply, valid=False)}
+        old = state.get("repro_code")
+        valid, fb, n_repro, status = check_repro(code)
+        if not valid:
+            if old:   # 옛 재현 테스트를 돌려놓는다 (최종 diff에 남는 재현 테스트가 사라지지 않게)
+                tools.write_test(REPRO_PATH, old)
+            return {**base, "status": "failed", "stop_reason": f"다시 쓴 재현 테스트가 장애를 재현하지 못함: {(fb or '')[:200]}",
+                    "steps": step(state, "revise_repro", t, reply, valid=False, status=status, reason=(fb or "")[:500],
+                                  test_code=code[:3000])}
+        try:
+            tools.apply_patch(state.get("previous_edits") or [])
+        except WorkspaceError as e:
+            return {**base, "status": "failed", "stop_reason": f"수정안 다시 적용 실패: {e}",
+                    "steps": step(state, "revise_repro", t, reply, valid=True, test_code=code[:3000])}
+        return {**base, "repro_code": code, "repro_count": n_repro, "failure_log": None,
+                "steps": step(state, "revise_repro", t, reply, valid=True, status=status, test_code=code[:3000])}
 
     def after_repro(state: AgentState) -> str:
         if state.get("repro_valid") or state.get("repro_attempts", 0) >= max_repro_attempts:
@@ -282,14 +324,20 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
         t = time.perf_counter()
         edits = (state.get("proposal") or {}).get("edits") or []
         if edits and edits == state.get("previous_edits"):
+            failed = (state.get("test_result") or {}).get("failed") or []
+            only_repro = bool(failed) and all(f.startswith(REPRO_PATH) for f in failed)
+            if repro_revision and state.get("repro_valid") and only_repro and not state.get("repro_revised"):
+                return {"revise_repro": True, "steps": step(state, "apply", t, ok=False, repeated=True)}
             return {"status": "failed", "stop_reason": "직전과 같은 수정안 (반복)", "steps": step(state, "apply", t, ok=False)}
         tools.revert()
         try:
-            tools.apply_patch(edits)
+            res = tools.apply_patch(edits)
         except WorkspaceError as e:
             return {"failure_log": f"수정안 적용 실패: {e}", "previous_edits": edits, "test_result": None,
                     "steps": step(state, "apply", t, ok=False, error=str(e))}
-        return {"failure_log": None, "previous_edits": edits, "steps": step(state, "apply", t, ok=True)}
+        normalized = (res or {}).get("normalized") if isinstance(res, dict) else None
+        return {"failure_log": None, "previous_edits": edits,
+                "steps": step(state, "apply", t, ok=True, **({"normalized": normalized} if normalized else {}))}
 
     def test(state: AgentState) -> dict:
         t = time.perf_counter()
@@ -306,13 +354,18 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
         else:
             log = f"{out.get('summary', '')}\n실패: {out.get('failed', [])}\n{_tail(out.get('output_tail', ''))}"
         # 재현 테스트 없이 통과한 것은 '기존 테스트가 깨지지 않았다'는 뜻뿐이다 (Day 10 PILOT: 틀린 곳을 고치고도 통과)
-        done = "fixed_candidate" if state.get("repro_valid") else "unverified_candidate"
+        # 재현 테스트를 다시 쓴 경우(Day 16)도 근거 약함: 수정안이 실패하는 것을 본 뒤에 쓴 테스트라, 틀린 수정을 받아들이도록
+        # 무르게 바뀌었을 수 있다 (장애 코드에서 실패하는지만 확인함). 다시 쓰기는 수정안을 후보까지 가게 할 뿐 근거를 올리지 않는다
+        strong = state.get("repro_valid") and not state.get("repro_revised")
+        done = "fixed_candidate" if strong else "unverified_candidate"
         return {"test_result": {k: out.get(k) for k in ("status", "summary", "failed", "sandbox")},
                 "failure_log": log, "status": done if passed else "running",
                 "steps": step(state, "test", t, status=out["status"], summary=out.get("summary"),
                               passed_count=n_passed, expected_count=expected)}
 
     def after_apply(state: AgentState) -> str:
+        if state.get("revise_repro"):
+            return "revise"
         if state.get("status") == "failed":
             return "finish"
         return "test" if state.get("failure_log") is None else retry_or_stop(state)
@@ -332,7 +385,7 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
 
     g = StateGraph(AgentState)
     for name, fn in (("gather", gather), ("analyze", analyze), ("read", read), ("repro", repro),
-                     ("propose", propose), ("apply", apply), ("test", test), ("finish", finish)):
+                     ("propose", propose), ("apply", apply), ("test", test), ("revise", revise), ("finish", finish)):
         g.add_node(name, fn)
     g.add_edge(START, "gather")
     g.add_edge("gather", "analyze")
@@ -340,20 +393,23 @@ def build_graph(llm: LLM, tools: AgentTools, max_attempts: int = 3, max_repro_at
     g.add_edge("read", "repro")
     g.add_conditional_edges("repro", after_repro, ["repro", "propose"])
     g.add_edge("propose", "apply")
-    g.add_conditional_edges("apply", after_apply, ["test", "propose", "finish"])
+    g.add_conditional_edges("apply", after_apply, ["test", "propose", "finish", "revise"])
+    g.add_conditional_edges("revise", lambda s: "finish" if s.get("status") == "failed" else "test", ["test", "finish"])
     g.add_conditional_edges("test", after_test, ["propose", "finish"])
     g.add_edge("finish", END)
     return g.compile()
 
 
 def run_agent(symptom: str, llm: LLM, tools: AgentTools, max_attempts: int = 3,
-              expected_error: str | None = None) -> dict[str, Any]:
-    """Agent를 끝까지 돌리고 결과(원인·diff·재현 여부·단계 기록)를 돌려준다. 실패도 결과로 돌려준다."""
-    graph = build_graph(llm, tools, max_attempts=max_attempts, expected_error=expected_error)
+              expected_error: str | None = None, repro_revision: bool = False) -> dict[str, Any]:
+    """Agent를 끝까지 돌리고 결과(원인·diff·재현 여부·단계 기록)를 돌려준다. 실패도 결과로 돌려준다.
+    expected_error=None, repro_revision=False면 Day 15·16 변경 전과 같다 (3주차 재측정에서 변경별로 따로 재기 위함).
+    repro_revision은 기본 꺼짐: 개발용 버그에서 미리 정한 유지 규칙을 채우지 못했다 (week3.md Day 16)."""
+    graph = build_graph(llm, tools, max_attempts=max_attempts, expected_error=expected_error, repro_revision=repro_revision)
     try:
         # 노드 수 상한: 정상 경로 + 재현 재시도 + 수정 재시도마다 3노드. 넘으면 LangGraph가 GraphRecursionError
         state = graph.invoke({"symptom": symptom, "steps": []},
-                             {"recursion_limit": 10 + 2 * 2 + 3 * max_attempts + 5})
+                             {"recursion_limit": 10 + 2 * 2 + 3 * max_attempts + 5 + 2})   # +2: 재현 다시 쓰기 한 번 (Day 16)
     except Exception as e:  # noqa: BLE001 — 도구 오류(샌드박스 없음·git 실패·LLM 연결)도 결과로 돌려주고 작업 공간을 되돌린다
         try:
             tools.revert()
@@ -368,6 +424,7 @@ def run_agent(symptom: str, llm: LLM, tools: AgentTools, max_attempts: int = 3,
             "explanation": proposal.get("explanation"), "edits": proposal.get("edits"),
             "diff": tools.diff() if state.get("status") in CANDIDATE else None,
             "repro_valid": bool(state.get("repro_valid")), "repro_attempts": state.get("repro_attempts", 0),
+            "repro_revised": bool(state.get("repro_revised")),
             "attempts": state.get("attempt", 0), "test_result": state.get("test_result"),
             "steps": state.get("steps", []),
             "totals": {k: sum(s.get(k, 0) or 0 for s in state.get("steps", []))

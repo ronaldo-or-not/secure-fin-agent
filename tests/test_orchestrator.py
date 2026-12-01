@@ -2,6 +2,7 @@
 같은 장애를 두 번 접수해도 한 번 처리되고, 워커를 죽였다 살려도 장애가 사라지지 않는다.
 """
 import os
+import time
 
 import fakeredis
 import pytest
@@ -281,8 +282,94 @@ def test_crash_before_analyzing_then_attempt_cap_reaches_failed(r):
     assert store.get(incident_id)["state"] == "failed"
 
 
-def test_default_claim_idle_exceeds_agent_runtime(r):
-    assert Worker(IncidentStore(r), "w", lambda inc: {}).claim_idle_ms >= 10 * 60_000  # Agent 처리(수십 초~수 분)보다 길게
+def test_default_heartbeat_keeps_claim_idle_safe(r):
+    # Day 17: 회수 대기는 Agent 처리 시간이 아니라 하트비트 간격으로 정한다 (하트비트가 두 번 늦어도 회수되지 않게)
+    w = Worker(IncidentStore(r), "w", lambda inc: {})
+    assert w.heartbeat_s * 1000 * 3 <= w.claim_idle_ms <= 5 * 60_000
+    assert w.max_processing_s >= 15 * 60          # LLM 호출 하나의 시간 제한(900초)보다 길게
+    with pytest.raises(ValueError):
+        Worker(IncidentStore(r), "w", lambda inc: {}, claim_idle_ms=60_000, heartbeat_s=30)
+
+
+# ── Day 17: 하트비트·빠른 재시도·메모 원자화 ─────────────────────────
+
+def test_heartbeat_keeps_long_processing_from_being_reclaimed(r):
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    w2 = Worker(store, "w2", lambda inc: pytest.fail("처리 중인 장애를 회수하면 안 됨"), claim_idle_ms=300, heartbeat_s=0.05)
+    seen = []
+
+    def slow(inc):
+        time.sleep(0.6)                               # 회수 대기(0.3초)보다 오래 처리
+        seen.append(w2.run_once(block_ms=10))         # 처리 도중 다른 워커가 회수를 시도
+        return {"cause": "x"}
+
+    w1 = Worker(store, "w1", slow, claim_idle_ms=300, heartbeat_s=0.05)
+    assert w1.run_once(block_ms=10) == incident_id
+    assert seen == [None]
+    assert store.get(incident_id)["state"] == "awaiting_verification"
+    assert r.xpending("incidents", "workers")["pending"] == 0
+
+
+def test_without_heartbeat_the_same_setup_is_reclaimed(r):
+    # 대조군: 처리 시간 상한을 넘겨 하트비트가 멈추면 다른 워커가 회수한다 (위 테스트가 하트비트 덕분에 통과함을 보임)
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    w2 = Worker(store, "w2", lambda inc: {"cause": "w2"}, claim_idle_ms=300, heartbeat_s=0.05)
+    seen = []
+
+    def slow(inc):
+        time.sleep(0.6)
+        seen.append(w2.run_once(block_ms=10))
+        return {"cause": "w1"}
+
+    w1 = Worker(store, "w1", slow, claim_idle_ms=300, heartbeat_s=0.05, max_processing_s=0.01)
+    assert w1.run_once(block_ms=10) == incident_id
+    got = store.get(incident_id)
+    assert seen == [incident_id] and got["result"] == {"cause": "w2"}   # 먼저 끝낸 w2만 반영, w1은 전이 충돌로 확인만
+    assert r.xpending("incidents", "workers")["pending"] == 0
+
+
+def test_tool_error_is_retried_without_waiting_claim_idle(r):
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    calls = []
+
+    def flaky(inc):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("LLM 연결 끊김")
+        return {"cause": "x"}
+
+    w = Worker(store, "w1", flaky, claim_idle_ms=10 * 60_000, retry_idle_ms=400, heartbeat_s=0.1)
+    w.run_once(block_ms=10)
+    assert w.run_once(block_ms=10) is None            # retry_idle_ms 전에는 다시 잡지 않음
+    time.sleep(0.5)
+    assert w.run_once(block_ms=10) == incident_id     # 회수 대기(10분)를 기다리지 않고 다시 시도
+    got = store.get(incident_id)
+    assert got["state"] == "awaiting_verification" and got["attempts"] == 2
+
+
+def test_note_is_skipped_when_state_changed_in_between(r):
+    # Day 13 검토: 상태를 읽고 메모를 쓰는 사이 결정이 끼면 결정 상태의 메모가 남았다 (감사 검사가 위조로 판정)
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    store.transition(incident_id, State.ANALYZING, "w1")
+    fired = []
+
+    def race(where):
+        if where == "note" and not fired:
+            fired.append(1)
+            store._before_commit = None
+            store.transition(incident_id, State.AWAITING_VERIFICATION, "w2", result={"cause": "x"})
+            store._before_commit = race
+
+    store._before_commit = race
+    assert store.note(incident_id, "w1", "처리 실패", only_in=frozenset({State.RECEIVED, State.ANALYZING})) is False
+    store._before_commit = None
+    assert not any(h["from"] == h["to"] for h in store.get(incident_id)["history"])
+    assert store.note(incident_id, "w1", "메모") is True             # 조건 없으면 지금 상태로 남긴다
+    assert store.note("000000000000", "w1", "메모") is False         # 없는 장애
 
 
 # ── 중복 판단 ─────────────────────────────────────────────
@@ -481,3 +568,36 @@ def test_worker_waits_on_empty_queue_instead_of_spinning(r, monkeypatch):
     assert seen == [37]
     Worker(store, "w1", lambda inc: {}).run_once()
     assert seen[-1] == 1000
+
+
+def test_retry_delay_counts_from_failure_not_last_heartbeat(r):
+    # Day 17 검토에서 재현: 처리가 하트비트 간격에 가깝게 걸린 뒤 실패하면 대기 시간이 이미 커서 곧바로 다시 시도했다 (간격 8ms)
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+
+    def slow_fail(inc):
+        time.sleep(0.5)
+        raise RuntimeError("도구 오류")
+
+    # 처리 시간 상한을 넘겨 하트비트가 멈춘 뒤 실패: 마지막 전달 시점부터 재면 대기 시간이 이미 재시도 대기(0.2초)를 넘는다
+    w = Worker(store, "w1", slow_fail, claim_idle_ms=10 * 60_000, heartbeat_s=0.05, retry_idle_ms=200,
+               max_processing_s=0.01)
+    w.run_once(block_ms=10)
+    assert w.run_once(block_ms=10) is None            # 실패 직후에는 다시 잡지 않음
+    assert store.get(incident_id)["attempts"] == 1
+
+
+def test_heartbeat_does_not_take_back_a_message_reclaimed_by_another_worker(r):
+    # Day 17 검토에서 재현: 소유 확인과 claim 사이에 다른 워커가 회수하면 되가져왔다
+    store = IncidentStore(r)
+    store.create(dict(ALERT))
+    w1 = Worker(store, "w1", lambda inc: {}, claim_idle_ms=300, heartbeat_s=0.05)
+    msg_id = r.xreadgroup("workers", "w1", {"incidents": ">"}, count=1)[0][1][0][0]
+    r.xclaim("incidents", "workers", "w2", 0, [msg_id], justid=True)      # w2가 방금 회수
+    assert w1._touch(msg_id, int(w1.heartbeat_s * 500)) is False
+    assert r.xpending_range("incidents", "workers", msg_id, msg_id, 1)[0]["consumer"] == "w2"
+
+
+def test_retry_idle_must_exceed_heartbeat(r):
+    with pytest.raises(ValueError):
+        Worker(IncidentStore(r), "w", lambda inc: {}, heartbeat_s=30, retry_idle_ms=30_000)

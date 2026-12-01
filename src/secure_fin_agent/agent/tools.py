@@ -23,6 +23,7 @@ class AgentTools:
     search: object | None = None          # SearchIndex (없으면 검색 생략)
     sandbox_backend: str = "bwrap"
     allow_unsandboxed: bool = False       # Agent가 쓴 테스트 코드가 실행되므로, 격리 없이 돌리려면 명시해야 한다
+    tolerant_find: bool = True            # Day 16: 주석·공백만 다른 find 허용 (workspace.resolve_edit). Day 18 켜고 끈 조건용
 
     def __post_init__(self):
         self.ws = Workspace(self.root)
@@ -56,7 +57,7 @@ class AgentTools:
         return wt.write_test(self.ws, rel, content)
 
     def apply_patch(self, edits: list) -> dict:
-        return wt.apply_patch(self.ws, edits)
+        return wt.apply_patch(self.ws, edits, tolerant=self.tolerant_find)
 
     def remove_test(self, rel: str) -> None:
         wt.remove_test(self.ws, rel)

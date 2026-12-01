@@ -143,10 +143,29 @@ class IncidentStore:
                 "duplicates": int(data["duplicates"]), "recurrence_of": data.get("recurrence_of"),
                 "result": json.loads(data["result"]) if "result" in data else None, "history": history}
 
-    def note(self, incident_id: str, actor: str, note: str) -> None:
-        """상태는 그대로 두고 이력에만 남긴다 (예: 처리 실패 후 재시도 대기)."""
-        state = self.r.hget(f"incident:{incident_id}", "state")
-        self.r.rpush(f"incident:{incident_id}:history", _history(state, state, actor, note))
+    def note(self, incident_id: str, actor: str, note: str, only_in: frozenset[State] | None = None) -> bool:
+        """상태는 그대로 두고 이력에만 남긴다 (예: 처리 실패 후 재시도 대기). 남겼으면 True.
+
+        상태 읽기와 이력 쓰기를 한 트랜잭션으로 한다 (Day 17). 예전에는 두 단계라 그 사이 전이가 끼면 낡은 상태의 메모가 남았고
+        (Day 13 검토), 결정 상태의 메모는 감사 검사가 위조로 판정한다. only_in을 주면 지금 상태가 그 안일 때만 남긴다.
+        """
+        key = f"incident:{incident_id}"
+        with self.r.pipeline() as pipe:
+            for _ in range(MAX_WATCH_RETRIES):
+                try:
+                    pipe.watch(key)
+                    state = pipe.hget(key, "state")
+                    if state is None or (only_in is not None and State(state) not in only_in):
+                        pipe.reset()
+                        return False
+                    self._hook("note")
+                    pipe.multi()
+                    pipe.rpush(f"{key}:history", _history(state, state, actor, note))
+                    pipe.execute()
+                    return True
+                except redis.WatchError:
+                    continue
+        raise Conflict(f"메모 경합이 {MAX_WATCH_RETRIES}회 반복됨 ({incident_id})")
 
     def actors(self, incident_id: str, to: State) -> set[str]:
         """그 상태로 바꾼 사람들 (예: 검증자). 승인자와 같은 사람인지 확인할 때 쓴다."""
