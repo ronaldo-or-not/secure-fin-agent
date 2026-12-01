@@ -127,7 +127,7 @@ def test_guard_mutation_results_match_measured_code_and_are_consistent(run):
         assert set(fu["rerun_killed"]) | set(fu["rerun_survived"]) <= set(g["survivors"])
         assert not set(fu["rerun_killed"]) & set(fu["rerun_survived"])
         # tests_sha256는 기록 당시 값(정보용). 테스트는 계속 늘어나므로 지금 파일과의 일치는 강제하지 않는다
-        assert set(fu["tests_sha256"]) == set(mg.TESTS + mg.COPIED_HELPERS)
+        assert set(fu["tests_sha256"]) == set(mg.TESTS_BY_RUN[run] + mg.COPIED_HELPERS)
 
 
 VERDICTS = (__import__("yaml").safe_load(mg.VERDICT_FILE.read_text(encoding="utf-8"))
@@ -403,3 +403,11 @@ def test_day14_committed_rerun_matches_records():
     assert row["audit"] == {"ok": True, "entries": 7, "sealed": 7, "reason": ""} and row["deployer"]["step"] == "deployed"
     week2 = (PROJECT_ROOT / "docs" / "week2.md").read_text(encoding="utf-8")
     assert "222.1초 뒤 Agent 결과(근거 약함)" in week2 and "231.6초에 반영" in week2
+
+
+def test_mutmut_tests_dir_matches_current_run_tests():
+    # pyproject의 tests_dir과 mutation_guards의 지금 목록이 다르면, 기록에 적힌 테스트와 실제로 돌린 테스트가 달라진다
+    import tomllib
+    cfg = tomllib.loads((mg.PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["mutmut"]
+    assert cfg["tests_dir"] == mg.TESTS
+    assert sorted(cfg["paths_to_mutate"]) == sorted(mg.SOURCES)

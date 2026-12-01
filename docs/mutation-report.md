@@ -148,6 +148,13 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 | 일부러 검사 안 함 (문구) | 104 | 1 | `MSG` 49, `PROMPT_TEXT` 20, `ERROR_DETAIL_TEXT` 16, `CLI_OUTPUT` 6, `GIT_IDENTITY` 4, `STOP_REASON_TEXT` 4, `SUMMARY_DUP` 4 (1), `NOTE_TEXT` 1 |
 <!-- guards-linux:end -->
 
+### 3차: Linux 서버, 3주차 고정 파일 변경 뒤 (eval/mutation/guards-day18.json)
+
+측정 예정 (Day 18). 표는 결과 파일에서 생성한다.
+
+<!-- guards-day18:begin -->
+<!-- guards-day18:end -->
+
 ### 읽는 법
 
 - **1차(Mac)** 는 전체 실행 한 번의 결과다. 측정한 코드는 커밋 437935c 위의 커밋 전 상태였다 (`git_dirty: true`).

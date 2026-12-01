@@ -28,6 +28,9 @@ RUNS = {
     "mac-before": (PROJECT_ROOT / "eval" / "mutation" / "guards.json", "<!-- guards:begin -->", "<!-- guards:end -->"),
     "linux-after": (PROJECT_ROOT / "eval" / "mutation" / "guards-linux.json",
                     "<!-- guards-linux:begin -->", "<!-- guards-linux:end -->"),
+    # Day 18: 3주차 고정 파일 변경(Day 15~17) 뒤 한 번의 재측정 (Linux 서버, 전체 실행)
+    "linux-day18": (PROJECT_ROOT / "eval" / "mutation" / "guards-day18.json",
+                    "<!-- guards-day18:begin -->", "<!-- guards-day18:end -->"),
 }
 RESULT_FILE = RUNS["mac-before"][0]
 DOC = PROJECT_ROOT / "docs" / "mutation-report.md"
@@ -153,8 +156,13 @@ def _mutmut(*args: str) -> str:
                           text=True, check=True).stdout
 
 
-TESTS = ["tests/test_workspace_write.py", "tests/test_agent_graph.py", "tests/test_orchestrator.py",
-         "tests/test_mcp_tools.py", "tests/test_incidents.py", "tests/test_workspace_read.py"]
+_TESTS_V1 = ["tests/test_workspace_write.py", "tests/test_agent_graph.py", "tests/test_orchestrator.py",
+             "tests/test_mcp_tools.py", "tests/test_incidents.py", "tests/test_workspace_read.py"]
+# 실행마다 mutmut이 돌린 테스트 (pyproject [tool.mutmut] tests_dir). 테스트 목록이 바뀌어도 옛 실행의 기록과 대조할 수 있게 둔다
+TESTS_BY_RUN = {"mac-before": _TESTS_V1, "linux-after": _TESTS_V1,
+                "linux-day18": [*_TESTS_V1, "tests/test_find_tolerance.py", "tests/test_repro_revision.py",
+                                "tests/test_repro_exception.py"]}
+TESTS = TESTS_BY_RUN["linux-day18"]   # 지금 pyproject와 같은 목록
 COPIED_HELPERS = ["src/secure_fin_agent/agent/llm.py"]   # 변형하지 않지만 테스트가 기대는 파일 (가짜 LLM)
 
 
@@ -192,6 +200,7 @@ def collect(fresh: bool = False, run: str = "mac-before") -> dict:
               "sources_sha256": {s: _sha256(PROJECT_ROOT / s) for s in SOURCES},
               "statuses": dict(sorted(statuses.items())), "survivors": survivors}
     result["run"] = run
+    result["tests"] = TESTS_BY_RUN[run]
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return result
@@ -205,7 +214,8 @@ def followup(rerun: list[str], run: str = "mac-before") -> dict:
     (다른 테스트로 돌린 결과를 기록하지 않도록)."""
     path = RUNS[run][0]
     base = json.loads(path.read_text(encoding="utf-8"))
-    for f in TESTS + COPIED_HELPERS:
+    tests = TESTS_BY_RUN[run]
+    for f in tests + COPIED_HELPERS:
         copy = PROJECT_ROOT / "mutants" / f
         if not copy.exists() or _sha256(copy) != _sha256(PROJECT_ROOT / f):
             raise SystemExit(f"mutants/{f}가 저장소 파일과 다름 → 복사한 뒤 해당 변형을 다시 돌릴 것")
@@ -218,7 +228,7 @@ def followup(rerun: list[str], run: str = "mac-before") -> dict:
         raise SystemExit(f"다시 돌린 목록에 없는데 잡힘으로 바뀜 (목록 누락?): {surprise}")
     base["followup"] = {"rerun_killed": sorted(n for n in rerun if now[n] == "killed"),
                         "rerun_survived": sorted(n for n in rerun if now[n] == "survived"),
-                        "tests_sha256": {f: _sha256(PROJECT_ROOT / f) for f in TESTS + COPIED_HELPERS}}
+                        "tests_sha256": {f: _sha256(PROJECT_ROOT / f) for f in tests + COPIED_HELPERS}}
     path.write_text(json.dumps(base, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return base["followup"]
 

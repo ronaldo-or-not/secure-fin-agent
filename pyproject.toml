@@ -72,8 +72,10 @@ paths_to_mutate = [
   "src/secure_fin_agent/orchestrator/worker.py",
   "src/secure_fin_agent/eval/incidents.py",
 ]
+# Day 18: 3주차에 고정 파일을 검사하는 테스트 3개 추가 (mutation_guards.TESTS_BY_RUN과 같게)
 tests_dir = ["tests/test_workspace_write.py", "tests/test_agent_graph.py", "tests/test_orchestrator.py",
-             "tests/test_mcp_tools.py", "tests/test_incidents.py", "tests/test_workspace_read.py"]
+             "tests/test_mcp_tools.py", "tests/test_incidents.py", "tests/test_workspace_read.py",
+             "tests/test_find_tolerance.py", "tests/test_repro_revision.py", "tests/test_repro_exception.py"]
 also_copy = ["src/", "services/", "eval/", "knowledge/", "configs/", "tests/fixtures/"]
 # MCP 서버를 별도 프로세스(stdio)로 띄우는 종단 간 테스트는 mutmut의 출력 가로채기와 충돌한다 (I/O on closed file). 방어 코드 검사와 무관
 pytest_add_cli_args = ["-k", "not mcp_server_end_to_end"]
