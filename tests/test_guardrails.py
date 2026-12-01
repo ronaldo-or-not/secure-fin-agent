@@ -44,7 +44,7 @@ def anchor(tmp_path):
 @pytest.fixture
 def api(r, anchor):
     app = create_app(r, token=TOKEN, action_secret=SECRET, deploy_token=DEPLOY, audit_secret=AUDIT,
-                     audit_anchor=str(anchor), button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}})
+                     audit_anchor=str(anchor), callback_hosts={"testclient"}, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}})
     return TestClient(app, headers=AUTH)
 
 
@@ -85,7 +85,7 @@ def press(api, incident_id, action, who, token):
 
 def approved(api, r) -> str:
     incident_id = awaiting_verification(api, r)
-    nxt = press(api, incident_id, "verify", KIM, action_token.sign(SECRET, incident_id, "awaiting_verification"))
+    nxt = press(api, incident_id, "verify", KIM, action_token.sign(SECRET, incident_id, "awaiting_verification", r.hget(f"incident:{incident_id}", "result")))
     assert press(api, incident_id, "approve", LEE, nxt.json()["next_token"]).json()["state"] == "approved"
     return incident_id
 
@@ -100,7 +100,7 @@ def deploy(api, incident_id, token=DEPLOY):
 def test_deploy_needs_approval_even_with_the_deploy_token(api, r):
     incident_id = awaiting_verification(api, r)
     assert deploy(api, incident_id).status_code == 409                       # 검증 대기
-    nxt = press(api, incident_id, "verify", KIM, action_token.sign(SECRET, incident_id, "awaiting_verification"))
+    nxt = press(api, incident_id, "verify", KIM, action_token.sign(SECRET, incident_id, "awaiting_verification", r.hget(f"incident:{incident_id}", "result")))
     assert nxt.json()["state"] == "awaiting_approval"
     assert deploy(api, incident_id).status_code == 409                       # 승인 대기
     assert IncidentStore(r).state(incident_id) == State.AWAITING_APPROVAL
@@ -121,7 +121,7 @@ def test_deploy_token_must_differ_from_api_token(r):
 
 
 def test_deploy_is_off_without_audit_or_deploy_token(r):
-    plain = TestClient(create_app(r, token=TOKEN, action_secret=SECRET, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}), headers=AUTH)
+    plain = TestClient(create_app(r, token=TOKEN, action_secret=SECRET, callback_hosts={"testclient"}, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}), headers=AUTH)
     incident_id = plain.post("/incidents", json=ALERT).json()["id"]
     assert plain.post(f"/incidents/{incident_id}/deploy", json={"actor": "x"},
                       headers={**AUTH, "X-Deploy-Token": DEPLOY}).status_code == 503
@@ -138,7 +138,7 @@ def test_agent_tools_have_no_deploy_or_state_tool():
 
 def test_one_person_cannot_verify_and_approve(api, r):
     incident_id = awaiting_verification(api, r)
-    nxt = press(api, incident_id, "verify", KIM, action_token.sign(SECRET, incident_id, "awaiting_verification"))
+    nxt = press(api, incident_id, "verify", KIM, action_token.sign(SECRET, incident_id, "awaiting_verification", r.hget(f"incident:{incident_id}", "result")))
     assert press(api, incident_id, "approve", KIM, nxt.json()["next_token"]).status_code == 403
     assert IncidentStore(r).state(incident_id) == State.AWAITING_APPROVAL
 

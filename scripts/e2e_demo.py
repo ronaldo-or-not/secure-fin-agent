@@ -73,6 +73,8 @@ def newest_incident(s, since: float, endpoint: str) -> str | None:
         if key.count(":") != 1:
             continue
         data = s.r.hgetall(key)
+        if "created_at" not in data:   # 옛 시연이 남긴 불완전한 키 (필드 일부만 있음)는 건너뛴다 (Day 19 시험 실행에서 중단됨)
+            continue
         payload = json.loads(data.get("payload") or "{}")
         created = time.mktime(time.strptime(data["created_at"][:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
         if payload.get("endpoint") == endpoint and created >= since - 2 and (best is None or created > best[0]):

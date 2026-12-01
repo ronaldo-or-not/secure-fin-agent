@@ -44,9 +44,13 @@ def test_timeout_is_capped_and_backend_is_always_bwrap(base, monkeypatch):
         return {"status": "passed", "sandbox": backend}
 
     monkeypatch.setattr(sandbox, "run_tests", fake_run)
-    out = sandbox_broker.handle(json.dumps({"workspace": str(base / "ws1"), "timeout": 9999, "junit": True}).encode(), base)
+    out = sandbox_broker.handle(json.dumps({"workspace": str(base / "ws1"), "timeout": 9999}).encode(), base)
     assert out == {"status": "passed", "sandbox": "bwrap", "via_broker": True}
-    assert seen == {"backend": "bwrap", "timeout": 300, "junit": True}
+    assert seen == {"backend": "bwrap", "timeout": 300, "junit": False}
+    # Day 19 검토: junit 파일을 샌드박스 안 코드가 FIFO로 만들면 바깥의 대리가 읽다 멈췄다 → junit 요청은 받지 않는다
+    refused = sandbox_broker.handle(json.dumps({"workspace": str(base / "ws1"), "junit": True}).encode(), base)
+    assert refused["status"] == "error" and "junit" in refused["broker_error"]
+    assert sandbox_broker.handle(json.dumps({"workspace": str(base / "ws1"), "timeout": True}).encode(), base)["status"] == "error"
     bad = sandbox_broker.handle(b"not json", base)
     assert bad["status"] == "error" and bad["via_broker"]
 
@@ -82,4 +86,26 @@ def test_socket_roundtrip_and_run_tests_delegates_when_configured(base, monkeypa
         s.sendall(b"x" * (sandbox_broker.MAX_REQUEST + 10))
         s.shutdown(socket.SHUT_WR)
         assert json.loads(s.recv(65536))["broker_error"] == "요청이 큼"
+    shutil.rmtree(short, ignore_errors=True)
+
+
+def test_idle_connection_does_not_block_other_requests(base, monkeypatch):
+    # Day 19 검토에서 재현: 연결만 하고 보내지 않는 쪽이 있으면 단일 스레드 대리가 다른 요청을 받지 못했다
+    import shutil
+    import tempfile
+    from pathlib import Path
+    short = Path(tempfile.mkdtemp(prefix="sb", dir="/tmp"))
+    sock = short / "s" / "broker.sock"
+    monkeypatch.setattr(sandbox_broker.sandbox, "run_tests",
+                        lambda ws, selectors, backend, timeout, junit: {"status": "passed", "sandbox": backend})
+    threading.Thread(target=sandbox_broker.serve, args=(sock, base), daemon=True).start()
+    for _ in range(50):
+        if sock.exists():
+            break
+        time.sleep(0.05)
+    idle = socket.socket(socket.AF_UNIX)
+    idle.connect(str(sock))                                             # 아무것도 보내지 않음
+    out = sandbox_broker.client_run(str(sock), base / "ws1", None, 3, False)
+    assert out["status"] == "passed"
+    idle.close()
     shutil.rmtree(short, ignore_errors=True)

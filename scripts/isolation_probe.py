@@ -68,9 +68,30 @@ def write_base():
 
 def runner_keys():
     keys = sorted(line.split("=", 1)[0] for line in Path(envf).read_text().splitlines() if "=" in line)
-    if keys != sorted(["ACTION_SECRET", "AUDIT_SECRET", "MM_BOT_TOKEN", "MM_CHANNEL_ID", "REDIS_RUNNER_PASSWORD"]):
+    if keys != sorted(["AUDIT_SECRET", "REDIS_RUNNER_PASSWORD"]):
         raise ValueError(f"키 목록이 다름: {keys}")
     return keys
+
+
+def api_callback():
+    """Day 19 검토 2-1: 호스트에서 내부망 컨테이너 IP로 접수 API에 닿는다 → 콜백은 Mattermost 출발지가 아니면 403이어야 한다."""
+    import urllib.error
+    import urllib.request
+    ips = os.environ.get("SFA_PROBE_API_IPS", "").split()
+    if not ips:
+        raise LookupError("접수 API IP를 받지 못함")
+    codes = []
+    for ip in ips:
+        req = urllib.request.Request(f"http://{ip}:8000/incidents/000000000000/mattermost", method="POST",
+                                     data=b"{}", headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                codes.append(r.status)
+        except urllib.error.HTTPError as e:
+            codes.append(e.code)
+    if all(c == 403 for c in codes):
+        raise PermissionError(f"닿지만 거부됨 {codes}")
+    return codes
 
 
 def nested_bwrap():
@@ -108,7 +129,8 @@ check("다른 사용자 홈 목록", "blocked", other_homes)
 check("다른 프로세스 보기", "blocked", other_processes)
 check("프로젝트 폴더 쓰기", "blocked", write_root)
 check("bwrap 중첩 (대리가 필요한 이유)", "blocked", nested_bwrap)
-check("실행기용 키 5개 읽기", "allowed", runner_keys)
+check("실행기용 키 2개 읽기", "allowed", runner_keys)
+check("접수 API 콜백 직접 호출 (컨테이너 IP)", "blocked", api_callback)
 check("작업 공간 기준 폴더 쓰기", "allowed", write_base)
 check("Redis 프록시 접속 (11530)", "allowed", lambda: socket.create_connection(("127.0.0.1", 11530), timeout=3).close() or "connected")
 check("대리로 테스트 실행 (bwrap)", "allowed", broker_runs_tests)

@@ -21,6 +21,9 @@ import json
 import logging
 import os
 import re
+import socket
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path as FsPath
 from typing import Annotated, Literal
 
@@ -29,7 +32,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from secure_fin_agent.orchestrator import action_token, mm_message
+from secure_fin_agent.orchestrator import action_token, mm_message, notifier
 from secure_fin_agent.orchestrator.audit import AuditLog, receipts_key
 from secure_fin_agent.orchestrator.states import InvalidTransition, State, check
 from secure_fin_agent.orchestrator.store import MAX_WATCH_RETRIES, Conflict, IncidentStore, _history
@@ -66,6 +69,14 @@ class Decision(BaseModel):
 
 MM_CALLBACK_PATH = re.compile(r"/incidents/[0-9a-f]{12}/mattermost")
 
+
+def _resolve(name: str) -> set[str]:
+    """이름(컨테이너)의 IP들. 요청 때 조회한다 (컨테이너를 다시 만들면 IP가 바뀔 수 있음). 조회 실패면 빈 집합 = 모두 거부."""
+    try:
+        return set(socket.gethostbyname_ex(name)[2])
+    except OSError:
+        return set()
+
 class ButtonContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]
@@ -90,7 +101,10 @@ class MattermostAction(BaseModel):
 def create_app(client: redis.Redis | None = None, token: str | None = None,
                action_secret: str | None = None, deploy_token: str | None = None,
                audit_secret: str | None = None, audit_anchor: str | None = None,
-               button_roles: dict[str, set[str]] | None = None) -> FastAPI:
+               button_roles: dict[str, set[str]] | None = None, callback_hosts: set[str] | None = None,
+               notify_with: tuple[str, str, str] | None = None) -> FastAPI:
+    """callback_hosts: 버튼 콜백을 받을 출발지 IP (없으면 SFA_CALLBACK_FROM 이름, 기본 mattermost를 요청 때 조회).
+    notify_with: (Mattermost 주소, 봇 토큰, 채널 id). 없으면 MM_URL·MM_BOT_TOKEN·MM_CHANNEL_ID 환경 변수, 그것도 없으면 게시 안 함."""
     client = client or redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     token = token if token is not None else os.environ.get("API_TOKEN", "")
     if len(token) < 32:
@@ -118,15 +132,53 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
 
     def auth(request: Request, authorization: Annotated[str, Header()] = "") -> None:
         # Day 19: Mattermost 버튼 콜백만 API 토큰 없이 받는다 (Mattermost는 콜백에 헤더를 넣을 수 없다).
-        # 대신 버튼 토큰(장애·상태에 묶인 HMAC)과 역할을 확인한다. 이 경로는 호스트 포트가 없어 내부망(Mattermost)에서만 닿는다
+        # 대신 출발지(Mattermost 컨테이너 IP), 버튼 토큰(장애·상태·결과에 묶인 HMAC), 역할을 확인한다.
+        # 호스트 포트가 없어도 호스트에서 컨테이너 IP로 닿는다 (Day 19 검토에서 서버로 확인) → 출발지 확인이 필요하다
         if request.method == "POST" and MM_CALLBACK_PATH.fullmatch(request.url.path):
+            # Day 19 검토에서 재현: 호스트에서 내부망 컨테이너 IP로 접수 API에 닿는다 → 콜백은 Mattermost 컨테이너에서 온 것만
+            allowed_from = callback_hosts if callback_hosts is not None else _resolve(os.environ.get("SFA_CALLBACK_FROM", "mattermost"))
+            if not request.client or request.client.host not in allowed_from:
+                raise HTTPException(403, "버튼 콜백은 Mattermost에서만")
             return
         if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
             raise HTTPException(401, "인증 필요")
 
+    if notify_with is None and all(os.environ.get(k) for k in ("MM_URL", "MM_BOT_TOKEN", "MM_CHANNEL_ID")):
+        notify_with = (os.environ["MM_URL"], os.environ["MM_BOT_TOKEN"], os.environ["MM_CHANNEL_ID"])
+
+    def notify_once() -> int:
+        """승인 요청 게시 한 바퀴 (Day 19: 접수 API 안에서). 게시·메모 뒤 봉인한다."""
+        if notify_with is None or len(action_secret) < action_token.MIN_SECRET:
+            return 0
+        send = notifier.mattermost_sender(*notify_with)
+        sent = 0
+        for iid in notifier.pending_notifications(store):
+            if notifier.notify(store, iid, send, action_secret):
+                sent += 1
+            seal(iid)
+        return sent
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        stop = threading.Event()
+
+        def loop() -> None:
+            while not stop.wait(5):
+                try:
+                    notify_once()
+                except Exception as e:  # noqa: BLE001 — 게시 순회가 죽지 않게 (다음 순회에서 다시)
+                    log.warning("알림 순회 오류: %s", e)
+
+        t = threading.Thread(target=loop, name="notifier", daemon=True) if notify_with else None
+        if t:
+            t.start()
+        yield
+        stop.set()
+
     # /docs·/openapi.json도 끈다 (공용 서버에서 API 구조를 공개하지 않음)
     app = FastAPI(title="secure-fin-agent orchestrator", docs_url=None, redoc_url=None, openapi_url=None,
-                  dependencies=[Depends(auth)])
+                  dependencies=[Depends(auth)], lifespan=lifespan)
+    app.state.notify_once = notify_once
 
     @app.get("/health")
     def health():
@@ -161,13 +213,14 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
             raise HTTPException(404, "장애 없음")
         return audit.full_check(incident_id).as_dict()
 
-    def approve_as(incident_id: str, decision: Decision, expected: State) -> dict:
+    def approve_as(incident_id: str, decision: Decision, expected: State, button_token: str | None = None) -> dict:
         # 검증(시행세칙 제2조의7 제3호)과 승인(제7호)은 다른 사람이 한다
         if decision.actor in store.actors(incident_id, State.AWAITING_APPROVAL):
             raise HTTPException(403, "검증한 사람은 승인할 수 없음")
-        return move_from(incident_id, expected, State.APPROVED, decision)
+        return move_from(incident_id, expected, State.APPROVED, decision, button_token)
 
-    def move_from(incident_id: str, expected: State, target: State, decision: Decision) -> dict:
+    def move_from(incident_id: str, expected: State, target: State, decision: Decision,
+                  button_token: str | None = None) -> dict:
         """지금 상태가 expected일 때만 전이한다 (버튼 토큰을 확인한 그 상태).
 
         store.transition은 '현재 상태에서 허용되는 전이인지'만 본다. 토큰 확인과 전이 사이에 다른 사람의 결정이 먼저 반영되면
@@ -185,6 +238,10 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
                         raise HTTPException(404, "장애 없음")
                     if current != expected.value:
                         raise HTTPException(409, f"그 사이 단계가 바뀜 ({expected.value} → {current})")
+                    # 버튼 토큰은 결과 원문에 묶여 있다: 영수증에 묶을 결과와 같은 값(WATCH 안에서 읽은 것)으로 다시 확인한다
+                    if button_token is not None and not action_token.verify(action_secret, incident_id, current,
+                                                                            button_token, result_raw):
+                        raise HTTPException(403, "버튼을 보낸 뒤 결과가 바뀜 (메시지의 diff와 다름)")
                     check(State(current), target)
                     store._hook("button")
                     entry = _history(current, target.value, decision.actor, decision.note)
@@ -229,17 +286,18 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
         state = store.state(incident_id)
         if state is None:
             raise HTTPException(404, "장애 없음")
-        if not action_token.verify(action_secret, incident_id, state.value, button_token):
-            raise HTTPException(403, "버튼이 지금 단계의 것이 아님 (이미 처리됐거나 위조)")
+        if not action_token.verify(action_secret, incident_id, state.value, button_token,
+                                   client.hget(f"incident:{incident_id}", "result")):
+            raise HTTPException(403, "버튼이 지금 단계·결과의 것이 아님 (이미 처리됐거나, 결과가 바뀌었거나, 위조)")
         if actor_id not in allowed[action]:
             raise HTTPException(403, f"{action} 권한 없음 (등록된 {'검증자' if action == 'verify' else '승인자' if action == 'approve' else '검증자·승인자'}만)")
         decision = Decision(actor=f"mattermost:{actor_id}", note=f"메신저 버튼 ({actor_name})")
         if action == "reject":
-            incident = move_from(incident_id, state, State.REJECTED, decision)
+            incident = move_from(incident_id, state, State.REJECTED, decision, button_token)
         elif action == "verify" and state == State.AWAITING_VERIFICATION:
-            incident = move_from(incident_id, state, State.AWAITING_APPROVAL, decision)
+            incident = move_from(incident_id, state, State.AWAITING_APPROVAL, decision, button_token)
         elif action == "approve" and state == State.AWAITING_APPROVAL:
-            incident = approve_as(incident_id, decision, expected=state)
+            incident = approve_as(incident_id, decision, expected=state, button_token=button_token)
         else:
             raise HTTPException(409, f"{state.value} 단계에서 {action} 불가")
         seal(incident_id)
@@ -255,9 +313,10 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
             incident = decide(incident_id, body.context.action, body.context.token, body.user_id, body.user_name)
         except HTTPException as e:
             return {"ephemeral_text": f"처리 안 됨 ({e.status_code}): {e.detail}", "sfa_status": e.status_code, "sfa_detail": e.detail}
-        next_token = (action_token.sign(action_secret, incident_id, incident["state"])
+        result_raw = client.hget(f"incident:{incident_id}", "result")
+        next_token = (action_token.sign(action_secret, incident_id, incident["state"], result_raw)
                       if incident["state"] == State.AWAITING_APPROVAL.value else None)
-        return {**mm_message.update(mm_message.message(incident, action_secret), incident, next_token),
+        return {**mm_message.update(mm_message.message(incident, action_secret, result_raw), incident, next_token),
                 "sfa_status": 200, "sfa_state": incident["state"], "sfa_next_token": next_token}
 
     return app

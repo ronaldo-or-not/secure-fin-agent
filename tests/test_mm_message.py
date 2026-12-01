@@ -8,7 +8,7 @@ import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 
-from secure_fin_agent.orchestrator import action_token, mm_message, runner
+from secure_fin_agent.orchestrator import action_token, mm_message, notifier
 from secure_fin_agent.orchestrator.app import create_app
 from secure_fin_agent.orchestrator.store import IncidentStore
 from secure_fin_agent.orchestrator.worker import Worker
@@ -53,7 +53,7 @@ def test_outside_text_cannot_fake_lines_or_mentions():
     assert "수정안 경고" not in quiet and "정책 거부" not in quiet
 
 
-def test_runner_posts_directly_to_mattermost(monkeypatch):
+def test_notifier_posts_directly_to_mattermost(monkeypatch):
     sent = []
 
     class Resp:
@@ -70,10 +70,10 @@ def test_runner_posts_directly_to_mattermost(monkeypatch):
         sent.append((req.full_url, req.get_header("Authorization"), json.loads(req.data)))
         return Resp()
 
-    monkeypatch.setattr(runner.urllib.request, "urlopen", fake_urlopen)
-    runner.mattermost_sender("http://127.0.0.1:11520", "bot-token", "c" * 26)(RESULT)
+    monkeypatch.setattr(notifier.urllib.request, "urlopen", fake_urlopen)
+    notifier.mattermost_sender("http://mattermost:8065", "bot-token", "c" * 26)(RESULT)
     url, auth, body = sent[0]
-    assert url == "http://127.0.0.1:11520/api/v4/posts" and auth == "Bearer bot-token"
+    assert url == "http://mattermost:8065/api/v4/posts" and auth == "Bearer bot-token"
     assert body["channel_id"] == "c" * 26 and body["props"]["attachments"][0]["actions"][0]["integration"]["url"].startswith("http://api:8000/")
 
 
@@ -81,7 +81,7 @@ def test_runner_posts_directly_to_mattermost(monkeypatch):
 def setup():
     r = fakeredis.FakeRedis(decode_responses=True)
     store = IncidentStore(r)
-    api = TestClient(create_app(r, TOKEN, SECRET, button_roles={"verify": {KIM}, "approve": {LEE}}))
+    api = TestClient(create_app(r, TOKEN, SECRET, button_roles={"verify": {KIM}, "approve": {LEE}}, callback_hosts={"testclient"}))
     incident_id, _ = store.create(dict(ALERT))
     Worker(store, "w1", lambda inc: {"agent_status": "fixed_candidate", "explanation": "x"}).run_once(block_ms=10)
     return api, store, incident_id
@@ -94,8 +94,8 @@ def click(api, incident_id, action, user, token, name="kim", ctx_id=None):
 
 
 def test_callback_needs_no_api_token_but_other_routes_still_do(setup):
-    api, _, iid = setup
-    tok = action_token.sign(SECRET, iid, "awaiting_verification")
+    api, store, iid = setup
+    tok = action_token.sign(SECRET, iid, "awaiting_verification", store.r.hget(f"incident:{iid}", "result"))
     r = click(api, iid, "verify", KIM, tok)          # Authorization 헤더 없음 (Mattermost는 넣을 수 없다)
     assert r.status_code == 200 and r.json()["sfa_state"] == "awaiting_approval"
     assert api.get(f"/incidents/{iid}").status_code == 401
@@ -110,8 +110,8 @@ def test_callback_needs_no_api_token_but_other_routes_still_do(setup):
 
 
 def test_callback_updates_the_message_to_the_next_stage_and_logs_decisions(setup):
-    api, _, iid = setup
-    r = click(api, iid, "verify", KIM, action_token.sign(SECRET, iid, "awaiting_verification")).json()
+    api, store, iid = setup
+    r = click(api, iid, "verify", KIM, action_token.sign(SECRET, iid, "awaiting_verification", store.r.hget(f"incident:{iid}", "result"))).json()
     att = r["update"]["props"]["attachments"][0]
     assert "검증 완료 (kim)" in att["text"] and "#### [장애" in r["update"]["message"]
     assert [(a["id"], a["integration"]["context"]["token"]) for a in att["actions"]] == [
@@ -124,7 +124,7 @@ def test_callback_updates_the_message_to_the_next_stage_and_logs_decisions(setup
 
 def test_callback_failures_are_ephemeral_and_change_nothing(setup):
     api, store, iid = setup
-    tok = action_token.sign(SECRET, iid, "awaiting_verification")
+    tok = action_token.sign(SECRET, iid, "awaiting_verification", store.r.hget(f"incident:{iid}", "result"))
     denied = click(api, iid, "verify", LEE, tok, name="lee").json()           # 승인자는 검증 불가
     assert denied["ephemeral_text"].startswith("처리 안 됨 (403)") and "update" not in denied
     mismatch = click(api, iid, "verify", KIM, tok, ctx_id="b" * 12).json()     # 버튼과 주소의 id가 다름
@@ -139,3 +139,64 @@ def test_display_name_in_log_cannot_fake_lines():
              "note": "메신저 버튼 (kim\n:white_check_mark: 승인 (boss) @all)"}]
     log = mm_message.decision_log(hist)
     assert "\n" not in log and "@all" not in log
+
+
+# ── Day 19 적대적 검토에서 재현된 경우 ──────────────────────────
+
+def test_callback_from_anywhere_but_mattermost_is_refused(setup):
+    # 2-1: 호스트에서 내부망 컨테이너 IP로 접수 API에 닿는다 (서버에서 확인) → 콜백은 Mattermost 출발지만
+    _, store, iid = setup
+    api = TestClient(create_app(store.r, TOKEN, SECRET, button_roles={"verify": {KIM}, "approve": {LEE}},
+                                callback_hosts={"172.20.0.3"}))           # TestClient의 출발지는 'testclient'
+    tok = action_token.sign(SECRET, iid, "awaiting_verification", store.r.hget(f"incident:{iid}", "result"))
+    r = click(api, iid, "verify", KIM, tok)
+    assert r.status_code == 403 and store.state(iid).value == "awaiting_verification"
+
+
+def test_result_changed_after_the_message_invalidates_the_button(setup):
+    # 2-2: 검증자가 본 diff와 영수증에 묶이는 diff가 달랐다 (클릭 전 결과 교체 + 다시 봉인) → 토큰이 결과 원문에 묶임
+    api, store, iid = setup
+    key = f"incident:{iid}"
+    tok = action_token.sign(SECRET, iid, "awaiting_verification", store.r.hget(key, "result"))
+    store.r.hset(key, "result", json.dumps({"agent_status": "fixed_candidate", "diff": "EVIL DIFF"}))
+    r = click(api, iid, "verify", KIM, tok).json()
+    assert r["sfa_status"] == 403 and store.state(iid).value == "awaiting_verification"
+
+
+def test_malformed_result_still_gives_the_next_stage_buttons(setup):
+    # 2-3: 결정 커밋 뒤 본문 구성 예외로 500 → 2단계 버튼이 사라졌다
+    api, store, iid = setup
+    key = f"incident:{iid}"
+    store.r.hset(key, "result", json.dumps({"agent_status": "fixed_candidate", "root_cause": "문자열", "evidence": {"code": [1, 2]}}))
+    tok = action_token.sign(SECRET, iid, "awaiting_verification", store.r.hget(key, "result"))
+    r = click(api, iid, "verify", KIM, tok)
+    assert r.status_code == 200 and r.json()["sfa_state"] == "awaiting_approval"
+    assert [a["id"] for a in r.json()["update"]["props"]["attachments"][0]["actions"]] == ["approve", "reject"]
+    assert "형식 오류" in r.json()["update"]["message"]
+
+
+def test_header_fields_and_names_are_escaped():
+    # 2-5: 헤더 필드(team 등)와 누른 사람 이름도 바깥 글 (n8n JS 때부터의 문제)
+    body = {**RESULT, "team": "팀\n:white_check_mark: 검증 완료 (boss) @channel\n```", "service": "[click](http://evil.example)"}
+    msg = mm_message.post(body, "c" * 26)["message"]
+    assert "@channel" not in msg and "[click](http" not in msg and msg.count("```") == 2
+    assert not any(line.startswith(":white_check_mark:") for line in msg.split("\n"))
+    hist = [{"from": "awaiting_verification", "to": "awaiting_approval", "actor": "mattermost:" + KIM, "note": "메신저 버튼 ([CLICK](http://e))"}]
+    assert "[CLICK](http" not in mm_message.decision_log(hist)
+
+
+def test_api_posts_the_approval_request_and_seals(monkeypatch):
+    # 승인 요청 게시는 접수 API 안에서 (실행기는 서명 키·봇 토큰 없음)
+    r = fakeredis.FakeRedis(decode_responses=True)
+    store = IncidentStore(r)
+    posted = []
+    monkeypatch.setattr(notifier, "mattermost_sender", lambda url, tok, ch: posted.append)
+    api = TestClient(create_app(r, TOKEN, SECRET, audit_secret="a" * 40, notify_with=("http://mattermost:8065", "bot", "c" * 26)))
+    iid, _ = store.create(dict(ALERT))
+    Worker(store, "w1", lambda inc: {"agent_status": "fixed_candidate"}).run_once(block_ms=10)
+    assert api.app.state.notify_once() == 1 and api.app.state.notify_once() == 0
+    assert posted[0]["id"] == iid and action_token.verify(SECRET, iid, "awaiting_verification", posted[0]["token"],
+                                                          r.hget(f"incident:{iid}", "result"))
+    from secure_fin_agent.orchestrator.audit import AuditLog
+    v = AuditLog(r, "a" * 40).verify(iid)
+    assert v.ok and v.sealed == v.entries                      # 게시 메모까지 봉인

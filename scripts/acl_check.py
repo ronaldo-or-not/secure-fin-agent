@@ -56,7 +56,9 @@ def main() -> int:
     ops.rpush(hist, json.dumps({"at": "x", "from": None, "to": "received", "actor": "intake", "note": ""}))
 
     checks = [  # (설명, 계정, 동작, 기대)
-        ("기본 계정(비밀번호 없음) 접속", "default", lambda: client(None, None).ping(), "denied"),
+        # 기본 계정이 꺼져 있으면 Redis는 NOAUTH(인증 필요)로 거부한다 → redis-py는 인증 오류로 올린다.
+        # 첫 기록(acl-20261201-182832)은 기대값을 'denied'로 잘못 적어 FAIL로 나왔다 (거부된 것은 같음)
+        ("기본 계정(비밀번호 없음) 접속", "default", lambda: client(None, None).ping(), "auth_failed"),
         ("옛 단일 비밀번호로 기본 계정 접속", "default", lambda: client(None, e["REDIS_PASSWORD"]).ping(), "auth_failed"),
         ("실행기: 장애 상태 쓰기", "runner", lambda: runner.hset(key, "attempts", 1), "allowed"),
         ("실행기: 이력 쓰기", "runner", lambda: runner.rpush(hist, json.dumps({"at": "x", "from": "analyzing", "to": "analyzing",
@@ -65,6 +67,7 @@ def main() -> int:
         ("실행기: 영수증 쓰기 (결정 위조)", "runner", lambda: runner.rpush(receipts_key(IID), "forged"), "denied"),
         ("실행기: 중복 제거 키 쓰기", "runner", lambda: runner.set("dedupe:acltest", "x"), "denied"),
         ("실행기: 전체 삭제", "runner", lambda: runner.flushall(), "denied"),
+        ("실행기: 스크립트 실행 (EVAL)", "runner", lambda: runner.eval("return 1", 0), "denied"),
         ("배포 담당: 장애 읽기", "deployer", lambda: deployer.hget(key, "state"), "allowed"),
         ("배포 담당: 장애 목록 (SCAN)", "deployer", lambda: list(deployer.scan_iter("incident:*", count=100)), "allowed"),
         ("배포 담당: 상태 쓰기", "deployer", lambda: deployer.hset(key, "state", "approved"), "denied"),

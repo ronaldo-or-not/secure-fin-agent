@@ -12,11 +12,11 @@ import re
 from secure_fin_agent.orchestrator import action_token
 from secure_fin_agent.orchestrator.states import State
 
-CALLBACK = "http://api:8000/incidents/{id}/mattermost"   # Mattermost 컨테이너에서 본 접수 API (내부망, 호스트 포트 없음)
+CALLBACK = "http://api:8000/incidents/{id}/mattermost"   # Mattermost 컨테이너에서 본 접수 API (접수 API는 이 경로를 Mattermost IP에서만 받음)
 
 
-def message(incident: dict, secret: str) -> dict:
-    """메시지에 쓰는 요약 (실행기·접수 API 공용). 검증 대기면 1단계 버튼 토큰을 넣는다."""
+def message(incident: dict, secret: str, result_raw: str | None = None) -> dict:
+    """메시지에 쓰는 요약 (접수 API 안에서만 만든다). 검증 대기면 1단계 버튼 토큰을 넣는다 (결과 원문 해시에 묶임)."""
     p, result = incident["payload"], dict(incident.get("result") or {})
     if incident["state"] == State.FAILED.value and not result.get("stop_reason"):
         # 워커 시도 상한 초과처럼 결과 없이 실패한 경우: 이력의 마지막 '실패' 전이 메모를 사유로 (Day 12 검토: "사유 없음"으로 표시됨)
@@ -26,7 +26,7 @@ def message(incident: dict, secret: str) -> dict:
            "endpoint": p.get("endpoint"), "severity": p.get("severity"), "message": p.get("message"),
            "team": (p.get("details") or {}).get("team"), "duplicates": incident.get("duplicates", 0), "result": result}
     if incident["state"] == State.AWAITING_VERIFICATION.value:
-        out["token"] = action_token.sign(secret, incident["id"], incident["state"])
+        out["token"] = action_token.sign(secret, incident["id"], incident["state"], result_raw)
     return out
 
 
@@ -52,9 +52,10 @@ def _button(incident_id: str, action: str, name: str, style: str, token: str) ->
 def body_text(b: dict) -> str:
     """message()의 결과 → 메시지 본문."""
     r = b.get("result") or {}
-    lines = [f"#### [장애 {b['id']}] {b.get('severity')} · {b.get('service')} {b.get('endpoint')}",
+    # 헤더 필드도 바깥에서 온 값이다 (알림을 보내는 쪽이 정함): 줄바꿈·멘션·링크·코드 펜스를 막는다 (Day 19 검토 2-5, n8n JS 때부터의 문제)
+    lines = [f"#### [장애 {md(b['id'])}] {md(b.get('severity'))} · {md(b.get('service'))} {md(b.get('endpoint'))}",
              f"> {plain(b.get('message'))}",
-             f"담당: {b.get('team') or '미지정'} · 같은 알림 {b.get('duplicates') or 0}회 더", ""]
+             f"담당: {md(b.get('team') or '미지정')} · 같은 알림 {md(b.get('duplicates') or 0)}회 더", ""]
     if b.get("state") == "failed":
         lines.append(f"**Agent가 수정안을 찾지 못함** ({plain(r.get('stop_reason')) or '사유 없음'}) → 담당 팀이 직접 처리")
         return "\n".join(lines)
@@ -80,11 +81,20 @@ def body_text(b: dict) -> str:
     return "\n".join(lines)
 
 
+def safe_text(b: dict) -> str:
+    """형식이 깨진 결과(예: root_cause가 문자열)로 본문을 만들지 못해도 메시지·버튼은 나가게 한다 (Day 19 검토 2-3:
+    결정을 커밋한 뒤 본문 구성 예외로 500 → 2단계 버튼이 사라졌다)."""
+    try:
+        return body_text(b)
+    except Exception:  # noqa: BLE001
+        return f"#### [장애 {md(b.get('id'))}] 결과 형식 오류로 본문을 만들지 못함 — 원문은 접수 API 기록에서 확인"
+
+
 def post(b: dict, channel_id: str) -> dict:
     """처음 올리는 메시지 (1단계 버튼: 검증·반려). 토큰이 없으면(실패 알림) 버튼 없음."""
     token = b.get("token")
     actions = [_button(b["id"], "verify", "검증 완료", "primary", token), _button(b["id"], "reject", "반려", "danger", token)] if token else []
-    return {"channel_id": channel_id, "message": body_text(b),
+    return {"channel_id": channel_id, "message": safe_text(b),
             "props": {"attachments": [{"text": "1단계: 검증자가 원인·diff·테스트를 확인" if token else "", "actions": actions}]}}
 
 
@@ -99,7 +109,7 @@ def decision_log(history: list[dict]) -> str:
     for h in history:
         if str(h.get("actor") or "").startswith("mattermost:") and h.get("to") in LABEL and h.get("from") != h.get("to"):
             who = re.sub(r"^메신저 버튼 \((.*)\)$", r"\1", str(h.get("note") or "")) or "?"
-            out.append(LABEL[h["to"]].format(who=plain(who)))
+            out.append(LABEL[h["to"]].format(who=md(who)))
     return "\n".join(out)
 
 
@@ -107,5 +117,5 @@ def update(b: dict, incident: dict, next_token: str | None) -> dict:
     """버튼 처리 성공 → 같은 메시지의 버튼을 다음 단계로 (승인·반려) 또는 없앰."""
     actions = ([_button(incident["id"], "approve", "승인", "primary", next_token),
                 _button(incident["id"], "reject", "반려", "danger", next_token)] if next_token else [])
-    return {"update": {"message": body_text(b), "props": {"attachments": [{"text": decision_log(incident.get("history") or []),
+    return {"update": {"message": safe_text(b), "props": {"attachments": [{"text": decision_log(incident.get("history") or []),
                                                                             "actions": actions}]}}}

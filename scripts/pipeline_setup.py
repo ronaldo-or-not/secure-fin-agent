@@ -193,7 +193,19 @@ def n8n(env: dict, channel_id: str, bot_token: str) -> None:
             print(f"흐름 {'활성화' if wf_id in ours else '비활성화'} {wf_id}:", out.splitlines()[-1] if out else "")
 
 
+def rotate_action_secret() -> None:
+    """Day 19 검토: 버튼 토큰 서명 키는 Day 12~18에 실행기에 있었고, n8n 실행 기록에 옛 토큰이 남았을 수 있다 → 한 번 교체한다.
+    교체 전에 게시한 승인 요청의 버튼은 동작하지 않는다 (다시 처리해야 함). 접수 API를 다시 띄워야 반영된다."""
+    import secrets
+    if load_env().get("ACTION_SECRET_DAY19"):
+        return
+    save_env("ACTION_SECRET", secrets.token_hex(32))
+    save_env("ACTION_SECRET_DAY19", "1")
+    print("버튼 토큰 서명 키 교체 (접수 API를 다시 띄울 것)")
+
+
 def main() -> None:
+    rotate_action_secret()
     env = load_env()
     channel_id, bot_token = mattermost(env)
     n8n(load_env(), channel_id, bot_token)

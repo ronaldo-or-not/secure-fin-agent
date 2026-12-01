@@ -2,7 +2,8 @@
 # [서버] Day 19: 실행기를 bwrap 안에서 실행한다. 실행기 프로세스가 장악돼도 다음에 닿지 못하게 한다.
 #   - docker 소켓(/run): docker 그룹 = 호스트 root
 #   - 홈 전체(다른 프로젝트·~/.ssh·서명 키), 다른 사용자 홈(/home)
-#   - .env.pipeline 전체 (실행기용 키 5개만 따로 만든 파일을 붙인다: Redis 실행기 계정, 버튼 토큰 키, 감사 봉인 키, 봇 토큰, 채널)
+#   - .env.pipeline 전체 (실행기용 키 2개만 따로 만든 파일을 붙인다: Redis 실행기 계정, 감사 봉인 키.
+#     버튼 토큰 서명 키·봇 토큰은 접수 API만 가진다 — Day 19 검토)
 #   - 다른 프로세스 (PID 네임스페이스)
 # 쓰기 가능: 작업 공간 기준 폴더(/tmp/sfa-ws-<uid>)와 임베딩 캐시만. 네트워크는 공유 (Redis 11530·Mattermost 11520·Ollama 11500).
 # Agent 테스트는 bwrap 안에서 bwrap을 다시 만들 수 없어서(서버 AppArmor) 바깥의 테스트 실행 대리(sandbox_broker)에 맡긴다.
@@ -20,12 +21,13 @@ mkdir -p -m 700 "$BASE" "$SOCKDIR" "$ENVDIR"
 chmod 700 "$BASE" "$SOCKDIR" "$ENVDIR"
 umask 077
 ENVF="$ENVDIR/runner.env"
-grep -E '^(REDIS_RUNNER_PASSWORD|ACTION_SECRET|AUDIT_SECRET|MM_BOT_TOKEN|MM_CHANNEL_ID)=' "$ROOT/.env.pipeline" > "$ENVF"
-[ "$(grep -c . "$ENVF")" -eq 5 ] || { echo "실행기용 키 5개가 .env.pipeline에 없음" >&2; exit 1; }
+grep -E '^(REDIS_RUNNER_PASSWORD|AUDIT_SECRET)=' "$ROOT/.env.pipeline" > "$ENVF"
+[ "$(grep -c . "$ENVF")" -eq 2 ] || { echo "실행기용 키 2개가 .env.pipeline에 없음" >&2; exit 1; }
+mkdir -p "$ROOT/data/index/embeddings"
 
 # 테스트 실행 대리: 환경 변수를 비우고 띄운다 (비밀값을 넘기지 않음)
-env -i PATH=/usr/bin:/bin HOME="$HOME" LANG=C.UTF-8 PYTHONPATH="$ROOT/src" \
-  "$PY" -m secure_fin_agent.mcp_server.sandbox_broker --socket "$SOCKDIR/broker.sock" --base "$BASE" &
+(cd "$ROOT" && exec env -i PATH=/usr/bin:/bin HOME="$HOME" LANG=C.UTF-8 PYTHONPATH="$ROOT/src" \
+  "$PY" -m secure_fin_agent.mcp_server.sandbox_broker --socket "$SOCKDIR/broker.sock" --base "$BASE") &
 BROKER=$!
 trap 'kill "$BROKER" 2>/dev/null; rm -f "$ENVF"' EXIT
 for _ in $(seq 50); do [ -S "$SOCKDIR/broker.sock" ] && break; sleep 0.1; done
@@ -36,7 +38,8 @@ BASEPY="$(dirname "$BASEPY")"   # uv python 폴더 전체: .venv/bin/python이 �
 binds=(--ro-bind "$ROOT" "$ROOT" --ro-bind /dev/null "$ROOT/.env.pipeline"
        --bind "$ROOT/data/index/embeddings" "$ROOT/data/index/embeddings"
        --ro-bind "$BASEPY" "$BASEPY")
-[ -d "$HOME/.cache/huggingface" ] && binds+=(--ro-bind "$HOME/.cache/huggingface" "$HOME/.cache/huggingface")
+# 모델 파일(hub)만 붙인다. ~/.cache/huggingface/token 같은 인증 파일은 보이지 않게 (Day 19 검토)
+[ -d "$HOME/.cache/huggingface/hub" ] && binds+=(--ro-bind "$HOME/.cache/huggingface/hub" "$HOME/.cache/huggingface/hub")
 # --deployed 경로가 프로젝트 밖이면 읽기 전용으로 붙인다
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
@@ -49,6 +52,7 @@ done
 if [ "${1:-}" = "--probe" ]; then
   shift
   CMD=("$PY" "$ROOT/scripts/isolation_probe.py" "$ENVF" "$SOCKDIR/broker.sock" "$BASE")
+  PROBE_IPS="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' sfa-pipeline-api-1 2>/dev/null || true)"
 else
   CMD=("$PY" -m secure_fin_agent.orchestrator.runner "$@")
 fi
@@ -60,5 +64,5 @@ bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /run --tmpfs /tmp "${home_hi
   --unshare-pid --die-with-parent --new-session --chdir "$ROOT" \
   --clearenv --setenv PATH /usr/bin:/bin --setenv HOME "$HOME" --setenv LANG C.UTF-8 --setenv TMPDIR "$BASE" \
   --setenv PYTHONPATH "$ROOT/src" --setenv SFA_ENV_FILE "$ENVF" --setenv SFA_SANDBOX_BROKER "$SOCKDIR/broker.sock" \
-  --setenv HF_HUB_OFFLINE 1 \
+  --setenv HF_HUB_OFFLINE 1 --setenv SFA_PROBE_API_IPS "${PROBE_IPS:-}" \
   "${CMD[@]}"

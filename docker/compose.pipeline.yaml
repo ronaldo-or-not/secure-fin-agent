@@ -145,6 +145,11 @@ services:
       # Day 19: 버튼 결정 권한 (pipeline_setup.py가 .env.pipeline에 등록). 비어 있으면 버튼을 받지 않는다
       SFA_VERIFIERS: ${SFA_VERIFIERS:-}
       SFA_APPROVERS: ${SFA_APPROVERS:-}
+      # Day 19 검토: 승인 요청 게시·버튼 토큰 서명은 접수 API만 (실행기는 서명 키·봇 토큰 없음). 콜백은 이 이름의 컨테이너 IP에서만
+      MM_URL: http://mattermost:8065
+      MM_BOT_TOKEN: ${MM_BOT_TOKEN:-}
+      MM_CHANNEL_ID: ${MM_CHANNEL_ID:-}
+      SFA_CALLBACK_FROM: mattermost
     volumes:
       - audit_anchor:/var/lib/sfa-audit   # 이름 있는 볼륨 (서버 폴더 아님). read_only 컨테이너에서 여기만 쓴다
     networks: [internal]
@@ -192,9 +197,9 @@ configs:
       # 영수증 위조가 막혀서, 실행기 계정으로 승인 이력을 써도 감사 검사(영수증 대조)가 반영을 거부한다
       user default off
       user ops on >${REDIS_PASSWORD:?.env.pipeline 필요} ~* &* +@all
-      user api on >${REDIS_API_PASSWORD:?.env.pipeline 필요} resetchannels ~incident:* ~dedupe:* ~receipt:* ~incidents +@all -@admin -@dangerous
-      user runner on >${REDIS_RUNNER_PASSWORD:?.env.pipeline 필요} resetchannels ~incident:* ~incidents %R~receipt:* +@all -@admin -@dangerous
-      user deployer on >${REDIS_DEPLOYER_PASSWORD:?.env.pipeline 필요} resetchannels %R~incident:* +@read +@connection -@admin -@dangerous
+      user api on >${REDIS_API_PASSWORD:?.env.pipeline 필요} resetchannels ~incident:* ~dedupe:* ~receipt:* ~incidents +@all -@admin -@dangerous -@scripting
+      user runner on >${REDIS_RUNNER_PASSWORD:?.env.pipeline 필요} resetchannels ~incident:* ~incidents %R~receipt:* +@all -@admin -@dangerous -@scripting
+      user deployer on >${REDIS_DEPLOYER_PASSWORD:?.env.pipeline 필요} resetchannels %R~incident:* +@read +@connection -@admin -@dangerous -@scripting
 
 networks:
   internal:

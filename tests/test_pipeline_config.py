@@ -68,7 +68,8 @@ def test_no_secret_in_command_line():
 
 
 def test_api_not_exposed_on_host_and_requires_token():
-    # 같은 서버의 다른 사용자도 127.0.0.1에 접근할 수 있다 → 접수 API는 호스트 포트 없음 + 토큰
+    # 같은 서버의 다른 사용자도 127.0.0.1에 접근할 수 있다 → 접수 API는 호스트 포트 없음 + 토큰.
+    # 단 호스트 포트가 없어도 호스트에서 컨테이너 IP로는 닿는다 (Day 19 검토, 서버 확인) → 지키는 것은 토큰(콜백은 출발지 확인)
     exposed = " ".join(SERVICES["proxy"]["ports"]) + COMPOSE["configs"]["proxy_conf"]["content"]
     assert "api:8000" not in exposed and "11540" not in exposed
     assert "API_TOKEN" in SERVICES["api"]["environment"]
@@ -174,7 +175,7 @@ def test_redis_acl_separates_accounts():
     assert "%R~receipt:*" in runner and "~receipt:*" not in runner and "~*" not in runner
     assert all(p.startswith("%R~") for p in deployer if "~" in p) and "+@write" not in deployer and "+@all" not in deployer
     for u in (runner, deployer, api):
-        assert "-@admin" in u and "-@dangerous" in u and "~*" not in u
+        assert "-@admin" in u and "-@dangerous" in u and "-@scripting" in u and "~*" not in u   # 스크립트 무한 루프로 서버 정지 (Day 19 검토)
     src = PROJECT_ROOT / "src" / "secure_fin_agent"
     assert 'username="runner"' in (src / "orchestrator" / "runner.py").read_text(encoding="utf-8")
     assert 'username="deployer"' in (src / "e2e" / "deployer.py").read_text(encoding="utf-8")
@@ -184,3 +185,14 @@ def test_redis_acl_separates_accounts():
 def test_receipts_live_outside_the_runner_writable_prefix():
     from secure_fin_agent.orchestrator.audit import receipts_key
     assert not receipts_key("abc123abc123").startswith("incident:")
+
+
+def test_runner_holds_no_button_secret_or_bot_token():
+    # Day 19 검토 2-1: 실행기가 버튼 토큰 서명 키를 가지면 콜백을 직접 불러 결정을 만들 수 있었다 → 접수 API만 가진다
+    src = PROJECT_ROOT / "src" / "secure_fin_agent" / "orchestrator" / "runner.py"
+    text = src.read_text(encoding="utf-8")
+    assert "ACTION_SECRET" not in text and "MM_BOT_TOKEN" not in text
+    wrapper = (PROJECT_ROOT / "scripts" / "run_runner_isolated.sh").read_text(encoding="utf-8")
+    assert "ACTION_SECRET" not in wrapper and "MM_BOT_TOKEN" not in wrapper
+    env = COMPOSE["services"]["api"]["environment"]
+    assert {"MM_URL", "MM_BOT_TOKEN", "MM_CHANNEL_ID", "SFA_CALLBACK_FROM"} <= set(env)

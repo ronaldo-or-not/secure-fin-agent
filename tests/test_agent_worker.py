@@ -7,7 +7,7 @@ from secure_fin_agent.orchestrator import action_token
 from secure_fin_agent.orchestrator.agent_processor import NoWorkspace, make_processor, symptom_of
 from secure_fin_agent.orchestrator.app import create_app
 from secure_fin_agent.orchestrator.mm_message import message
-from secure_fin_agent.orchestrator.runner import notify, pending_notifications
+from secure_fin_agent.orchestrator.notifier import notify, pending_notifications
 from secure_fin_agent.orchestrator.states import State
 from secure_fin_agent.orchestrator.store import IncidentStore
 from secure_fin_agent.orchestrator.worker import Worker
@@ -113,7 +113,9 @@ def test_notify_once_per_state_and_resend_after_failure(store):
     assert notify(store, incident_id, sent.append, SECRET) is True
     assert notify(store, incident_id, sent.append, SECRET) is False and len(sent) == 1
     assert pending_notifications(store) == []
-    assert action_token.verify(SECRET, incident_id, "awaiting_verification", sent[0]["token"])
+    assert action_token.verify(SECRET, incident_id, "awaiting_verification", sent[0]["token"],
+                               store.r.hget(f"incident:{incident_id}", "result"))      # 토큰은 결과 원문에 묶임 (Day 19)
+    assert not action_token.verify(SECRET, incident_id, "awaiting_verification", sent[0]["token"])
     assert sent[0]["result"]["agent_status"] == "fixed_candidate"
 
 
@@ -177,13 +179,13 @@ def mm_post(api, url, json, headers=None):
     return _MMResponse(api.post(url.replace("/action", "/mattermost"), json=body))
 
 def _api(store, secret=SECRET):
-    return TestClient(create_app(store.r, TOKEN, secret, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}))
+    return TestClient(create_app(store.r, TOKEN, secret, callback_hosts={"testclient"}, button_roles={"verify": {"k" * 26, "l" * 26}, "approve": {"k" * 26, "l" * 26}}))
 
 
 def _at_verification(store):
     incident_id, _ = store.create(ALERT)
     worker(store, FakeAgent(agent_result("fixed_candidate"))).run_once(block_ms=10)
-    return incident_id, action_token.sign(SECRET, incident_id, "awaiting_verification")
+    return incident_id, action_token.sign(SECRET, incident_id, "awaiting_verification", store.r.hget(f"incident:{incident_id}", "result"))
 
 
 def test_buttons_walk_two_stages_with_different_people(store):
@@ -219,7 +221,7 @@ def test_button_rejects_forged_or_wrong_stage_tokens(store):
     incident_id, tok = _at_verification(store)
     url = f"/incidents/{incident_id}/action"
     assert mm_post(api, url, json={"action": "verify", **KIM, "token": "0" * 64}, headers=AUTH).status_code == 403
-    other = action_token.sign("x" * 40, incident_id, "awaiting_verification")
+    other = action_token.sign("x" * 40, incident_id, "awaiting_verification", store.r.hget(f"incident:{incident_id}", "result"))
     assert mm_post(api, url, json={"action": "verify", **KIM, "token": other}, headers=AUTH).status_code == 403
     assert mm_post(api, url, json={"action": "approve", **KIM, "token": tok}, headers=AUTH).status_code == 409
     # Day 19: n8n이 API 토큰으로 부르던 /action은 없앴다 (n8n이 장악되면 누른 사람 id를 위조할 수 있었음)
@@ -266,7 +268,7 @@ def test_stale_stage_token_cannot_reject_after_the_stage_moved(store, monkeypatc
 def test_buttons_require_the_role_for_each_decision(store):
     # 검증자는 승인 불가, 승인자는 검증 불가, 역할 없는 채널 사용자는 아무 결정도 못 함 (토큰은 유효)
     park = {"actor_id": "p" * 26, "actor_name": "park"}
-    api = TestClient(create_app(store.r, TOKEN, SECRET, button_roles={"verify": {KIM["actor_id"]}, "approve": {LEE["actor_id"]}}))
+    api = TestClient(create_app(store.r, TOKEN, SECRET, callback_hosts={"testclient"}, button_roles={"verify": {KIM["actor_id"]}, "approve": {LEE["actor_id"]}}))
     incident_id, tok = _at_verification(store)
     url = f"/incidents/{incident_id}/action"
     for who, action in ((LEE, "verify"), (park, "verify"), (park, "reject")):
@@ -281,12 +283,12 @@ def test_buttons_require_the_role_for_each_decision(store):
 def test_buttons_are_off_without_roles(store, monkeypatch):
     monkeypatch.delenv("SFA_VERIFIERS", raising=False)
     monkeypatch.delenv("SFA_APPROVERS", raising=False)
-    api = TestClient(create_app(store.r, TOKEN, SECRET))
+    api = TestClient(create_app(store.r, TOKEN, SECRET, callback_hosts={"testclient"}))
     incident_id, tok = _at_verification(store)
     r = mm_post(api, f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
     assert r.status_code == 503 and store.state(incident_id).value == "awaiting_verification"
     monkeypatch.setenv("SFA_VERIFIERS", KIM["actor_id"])
     monkeypatch.setenv("SFA_APPROVERS", LEE["actor_id"])
-    api = TestClient(create_app(store.r, TOKEN, SECRET))      # 환경 변수에서 읽는다 (운영 경로)
+    api = TestClient(create_app(store.r, TOKEN, SECRET, callback_hosts={"testclient"}))      # 환경 변수에서 읽는다 (운영 경로)
     r = mm_post(api, f"/incidents/{incident_id}/action", json={"action": "verify", **KIM, "token": tok}, headers=AUTH)
     assert r.json()["state"] == "awaiting_approval"

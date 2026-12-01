@@ -40,9 +40,12 @@ def check_request(req: object, base: Path) -> dict:
     if not isinstance(selectors, list) or not all(isinstance(s, str) for s in selectors) or len(selectors) > 50:
         raise BrokerError("테스트 선택자 형식 오류")
     timeout = req.get("timeout", MAX_TIMEOUT)
-    if not isinstance(timeout, int) or timeout <= 0:
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
         raise BrokerError("시간 상한 형식 오류")
-    return {"workspace": ws, "selectors": selectors, "timeout": min(timeout, MAX_TIMEOUT), "junit": req.get("junit") is True}
+    if req.get("junit") not in (None, False):
+        # 실행기는 junit을 쓰지 않는다. junit 파일은 샌드박스 안 코드가 쓸 수 있어서(FIFO 등) 바깥의 이 프로세스가 읽다 멈출 수 있었다
+        raise BrokerError("junit 요청은 받지 않음")
+    return {"workspace": ws, "selectors": selectors, "timeout": min(timeout, MAX_TIMEOUT), "junit": False}
 
 
 def handle(raw: bytes, base: Path) -> dict:
@@ -75,12 +78,20 @@ def serve(sock_path: Path, base: Path) -> None:
     sock_path.unlink(missing_ok=True)
 
     class Handler(socketserver.StreamRequestHandler):
+        timeout = 30   # 요청을 보내지 않고 연결만 잡고 있는 쪽이 대리를 막지 못하게 (Day 19 검토에서 재현)
+
         def handle(self):
-            raw = self.rfile.read(MAX_REQUEST + 1)
+            try:
+                raw = self.rfile.read(MAX_REQUEST + 1)
+            except OSError:   # 시간 초과
+                return
             out = handle(raw, base) if len(raw) <= MAX_REQUEST else {"status": "error", "broker_error": "요청이 큼"}
             self.wfile.write(json.dumps(out, ensure_ascii=False).encode() + b"\n")
 
-    with socketserver.UnixStreamServer(str(sock_path), Handler) as srv:
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+    with Server(str(sock_path), Handler) as srv:
         os.chmod(sock_path, 0o600)
         print("테스트 실행 대리 시작:", sock_path, "작업 공간 기준", base, flush=True)
         srv.serve_forever()
