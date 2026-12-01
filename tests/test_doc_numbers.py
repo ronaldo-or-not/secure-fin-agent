@@ -411,3 +411,17 @@ def test_mutmut_tests_dir_matches_current_run_tests():
     cfg = tomllib.loads((mg.PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["mutmut"]
     assert cfg["tests_dir"] == mg.TESTS
     assert sorted(cfg["paths_to_mutate"]) == sorted(mg.SOURCES)
+
+
+def test_day20_index_numbers_match_the_record():
+    # Day 20 최적화 문장의 숫자는 결과 파일에서 계산한 값과 같아야 한다 (CLAUDE.md §1)
+    import re
+    d = json.loads((PROJECT_ROOT / "data" / "eval" / "opt" / "index-20261201-191730.json").read_text(encoding="utf-8"))
+    before, after = d["conditions"]["before_reload_each"], d["conditions"]["after_reuse"]
+    rng = lambda rows, k: f"{min(r[k] for r in rows[1:]):.2f}~{max(r[k] for r in rows[1:]):.2f}"
+    want = (f"두 번째 장애부터 색인 생성 {rng(before, 'total_s')}초 → {rng(after, 'total_s')}초 "
+            f"(모델 로드 {rng(before, 'encoder_seconds')}초 → {max(r['encoder_seconds'] for r in after[1:]):.1f}초). "
+            f"첫 장애의 모델 로드는 {before[0]['encoder_seconds']:.2f}초(전)·{after[0]['encoder_seconds']:.2f}초(후)로 부하에 따라 크게 달라 비교하지 않는다")
+    text = (PROJECT_ROOT / "docs" / "week3.md").read_text(encoding="utf-8")
+    got = re.search(r"<!-- opt:begin -->(.*?)<!-- opt:end -->", text).group(1)
+    assert got == want and d["dirty"] is False

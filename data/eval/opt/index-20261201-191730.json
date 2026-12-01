@@ -1,0 +1,84 @@
+{
+ "commit": "738c1fd9616bc9c94a9744a9ba04ce5c4199e960",
+ "dirty": false,
+ "n": 4,
+ "at": "2026-12-01T19:15:34+0900",
+ "conditions": {
+  "before_reload_each": [
+   {
+    "incident": 1,
+    "total_s": 25.79,
+    "seconds": 3.19,
+    "retrieval": "vector",
+    "encoder_seconds": 21.64,
+    "cache_hits": 65,
+    "cache_misses": 0
+   },
+   {
+    "incident": 2,
+    "total_s": 3.11,
+    "seconds": 0.21,
+    "retrieval": "vector",
+    "encoder_seconds": 2.9,
+    "cache_hits": 65,
+    "cache_misses": 0
+   },
+   {
+    "incident": 3,
+    "total_s": 3.41,
+    "seconds": 0.2,
+    "retrieval": "vector",
+    "encoder_seconds": 3.2,
+    "cache_hits": 65,
+    "cache_misses": 0
+   },
+   {
+    "incident": 4,
+    "total_s": 3.22,
+    "seconds": 0.24,
+    "retrieval": "vector",
+    "encoder_seconds": 2.99,
+    "cache_hits": 65,
+    "cache_misses": 0
+   }
+  ],
+  "after_reuse": [
+   {
+    "incident": 1,
+    "total_s": 45.01,
+    "seconds": 2.84,
+    "retrieval": "vector",
+    "encoder_seconds": 40.83,
+    "cache_hits": 65,
+    "cache_misses": 0
+   },
+   {
+    "incident": 2,
+    "total_s": 0.18,
+    "seconds": 0.18,
+    "retrieval": "vector",
+    "encoder_seconds": 0.0,
+    "cache_hits": 65,
+    "cache_misses": 0
+   },
+   {
+    "incident": 3,
+    "total_s": 0.19,
+    "seconds": 0.19,
+    "retrieval": "vector",
+    "encoder_seconds": 0.0,
+    "cache_hits": 65,
+    "cache_misses": 0
+   },
+   {
+    "incident": 4,
+    "total_s": 0.24,
+    "seconds": 0.23,
+    "retrieval": "vector",
+    "encoder_seconds": 0.0,
+    "cache_hits": 65,
+    "cache_misses": 0
+   }
+  ]
+ }
+}
