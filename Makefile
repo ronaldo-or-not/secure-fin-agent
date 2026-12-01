@@ -115,7 +115,7 @@ pipeline-secrets: ## [서버] 비밀번호·키 생성 (.env.pipeline, 권한 60
 	bash scripts/pipeline_secrets.sh
 
 pipeline-up:      ## [서버] n8n·Mattermost·PostgreSQL·Redis 실행
-	$(PIPELINE) up -d
+	$(PIPELINE) up -d --build   # Day 19: 이미지 태그가 같으면 코드가 바뀌어도 다시 빌드하지 않아 옛 코드로 돌았다
 
 pipeline-down:    ## [서버] 중지 (데이터 볼륨은 유지)
 	$(PIPELINE) down

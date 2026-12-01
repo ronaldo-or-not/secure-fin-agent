@@ -25,13 +25,15 @@ grep -E '^(REDIS_RUNNER_PASSWORD|AUDIT_SECRET)=' "$ROOT/.env.pipeline" > "$ENVF"
 [ "$(grep -c . "$ENVF")" -eq 2 ] || { echo "실행기용 키 2개가 .env.pipeline에 없음" >&2; exit 1; }
 mkdir -p "$ROOT/data/index/embeddings"
 
-# 테스트 실행 대리: 환경 변수를 비우고 띄운다 (비밀값을 넘기지 않음)
+# 테스트 실행 대리: 환경 변수를 비우고 띄운다 (비밀값을 넘기지 않음).
+# 옛 소켓을 먼저 지운다: 남아 있으면 새 대리가 뜨기 전에 '준비됨'으로 보고 접속해 거부됐다 (Day 19 서버 점검에서 재현)
+rm -f "$SOCKDIR/broker.sock"
 (cd "$ROOT" && exec env -i PATH=/usr/bin:/bin HOME="$HOME" LANG=C.UTF-8 PYTHONPATH="$ROOT/src" \
   "$PY" -m secure_fin_agent.mcp_server.sandbox_broker --socket "$SOCKDIR/broker.sock" --base "$BASE") &
 BROKER=$!
-trap 'kill "$BROKER" 2>/dev/null; rm -f "$ENVF"' EXIT
-for _ in $(seq 50); do [ -S "$SOCKDIR/broker.sock" ] && break; sleep 0.1; done
-[ -S "$SOCKDIR/broker.sock" ] || { echo "테스트 실행 대리가 뜨지 않음" >&2; exit 1; }
+trap 'kill "$BROKER" 2>/dev/null; rm -f "$ENVF" "$SOCKDIR/broker.sock"' EXIT
+for _ in $(seq 300); do [ -S "$SOCKDIR/broker.sock" ] && break; kill -0 "$BROKER" 2>/dev/null || break; sleep 0.1; done
+[ -S "$SOCKDIR/broker.sock" ] && kill -0 "$BROKER" 2>/dev/null || { echo "테스트 실행 대리가 뜨지 않음" >&2; exit 1; }
 
 BASEPY="$("$PY" -c 'import sys; print(sys.base_prefix)')"
 BASEPY="$(dirname "$BASEPY")"   # uv python 폴더 전체: .venv/bin/python이 중간 링크 폴더(cpython-3.12-…)를 거쳐 실제 폴더로 이어진다
