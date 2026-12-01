@@ -3,7 +3,7 @@
     uv run python scripts/heldout_grader_check.py
 
 장애마다: 장애 그대로 → 실패, 역수정 → 통과(junit = 원래 테스트 수 + 1), 테스트 전에 프로세스를 끝내는 우회(os._exit(0)) → incomplete.
-시나리오 11개 채점기도 같은 샌드박스로 다시 대조한다 (Day 18 샌드박스 수정 뒤, 설계 4차 검토 권고): 미수정 실패, 역수정 통과(junit = 원래 테스트 수).
+시나리오 11개 채점기도 같은 샌드박스로 다시 대조한다 (Day 18 샌드박스 수정 뒤, 설계 4차 검토 권고): 미수정 실패, 주입 파일 원복 통과(junit = 원래 테스트 수).
 기록: data/eval/agent_v3_checks/grader-<시각>.json
 """
 from __future__ import annotations
@@ -49,9 +49,9 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             ws = incidents.prepare(sid, Path(tmp) / "ws")
             bug = scoring_v2.grade(sid, ws, "bwrap")
-            for e in sc["edits"]:
-                p = ws / e["file"]
-                p.write_text(p.read_text(encoding="utf-8").replace(e["replace"], e["find"]), encoding="utf-8")
+            # 주입한 파일을 원본으로 복원 (Day 11 대조와 같은 방식). 05·11은 코드를 지우는 장애라 문자열을 되돌릴 수 없다
+            for rel in {e["file"] for e in sc["edits"]}:
+                (ws / rel).write_text((incidents.SERVICE_ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
             fixed = scoring_v2.grade(sid, ws, "bwrap")
         ok = (not bug["passed"] and fixed["passed"] and fixed["sandbox"] == "bwrap"
               and (fixed.get("junit") or {}).get("passed") == fixed["tests_expected"])
