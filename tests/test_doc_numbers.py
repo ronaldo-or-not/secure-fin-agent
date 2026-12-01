@@ -443,3 +443,68 @@ def test_verdict_inheritance_on_the_same_run_inherits_everything(tmp_path, monke
     old = yaml.safe_load(mg.VERDICT_FILE.read_text(encoding="utf-8"))
     new = yaml.safe_load((tmp_path / "v.yaml").read_text(encoding="utf-8"))
     assert how.get("pending", 0) == 0 and new["mutants"] == old["mutants"]
+
+
+def test_agent_eval_v3_doc_table_matches_runs():
+    from secure_fin_agent.eval import agent_eval_v3 as v
+
+    runs = v.load_runs()
+    if not runs:
+        pytest.skip("v3 결과 없음")
+    text = v.DOC.read_text(encoding="utf-8")
+    table = text[text.index(v.BEGIN) + len(v.BEGIN):text.index(v.END)].strip()
+    assert table == v.render_markdown(runs).strip(), "표를 손으로 고쳤거나 결과가 바뀜 → agent_eval_v3 report"
+
+
+def test_agent_eval_v3_interpretation_claims_match_results():
+    # docs/agent-eval-v3.md '해석'의 숫자·행 사실을 결과 파일로 다시 확인한다
+    from secure_fin_agent.eval import agent_eval_v3 as v
+
+    runs = [r for r in v.load_runs() if r["complete"]]
+    if not runs:
+        pytest.skip("v3 결과 없음")
+    text = v.DOC.read_text(encoding="utf-8")
+    avg = v.averaged_runs(runs)
+    by = {(r["condition"], r["run"]): {x["id"]: x for x in r["rows"]} for r in runs}
+
+    def mean(c, k):
+        return sum(r["summary"][k] for r in avg[c]) / len(avg[c])
+
+    fixes = {c: f"{mean(c, 'fix_ok'):.2f}" for c in ("llm_only", "rag", "agent", "agent_strict", "agent_guarded")}
+    assert fixes == {"llm_only": "4.00", "rag": "4.00", "agent": "3.33", "agent_strict": "3.00", "agent_guarded": "3.00"}
+    assert all(f"{c} {x}" in text for c, x in fixes.items())
+    ratios = tuple(f"{mean('agent', k) / mean('llm_only', k):.1f}" for k in ("llm_calls", "prompt_tokens", "output_tokens"))
+    assert ratios == ("4.6", "1.8", "8.3")
+    assert "LLM 호출 4.6배, 입력 토큰 1.8배, 출력 토큰 8.3배" in text
+    assert f"{mean('llm_only', 'fix_ok') - mean('agent', 'fix_ok'):.2f}" == "0.67" and "0.67건 적었고" in text
+    # 기준선·붙들 장애: 3회 응답 원문이 같고, 응답 시간은 다르다 (캐시가 아님)
+    for c in ("llm_only", "rag"):
+        rows = [by[(c, n)] for n in (1, 2, 3)]
+        assert all(rows[0][i]["raw"] == rows[1][i]["raw"] == rows[2][i]["raw"] for i in rows[0]), c
+        assert len({tuple(r[i]["latency_s"] for i in sorted(r)) for r in rows}) == 3, c
+    agents = [(c, n) for c in ("agent", "agent_strict", "agent_guarded") for n in (1, 2, 3)]
+    # 02: Agent 9행 모두 확장자 없는 경로로 money.py를 읽지 못함, llm_only만 성공
+    assert all("fin_service/money: 파일 없음" in json.dumps(by[k]["02"], ensure_ascii=False) and not by[k]["02"]["fix_ok"] for k in agents)
+    assert all(by[("llm_only", n)]["02"]["fix_ok"] for n in (1, 2, 3))
+    # 05: 9행 모두 F인데 숨긴 채점 실패, 9회차 모두 후보인데 숨긴 채점 실패 1건 이상
+    assert all(by[k]["05"]["agent_status"] == "fixed_candidate" and not by[k]["05"]["fix_ok"] for k in agents)
+    assert all(any(x["agent_status"] in v.CANDIDATES and not x["fix_ok"] for x in by[k].values()) for k in agents)
+    # find 허용 적용 4행, 모두 수정 실패. 차이 난 유일한 행(agent 2회 08)에는 적용 없음
+    norm = sorted((k, i) for k in agents for i, x in by[k].items() if x.get("normalized_applies"))
+    assert norm == [(("agent", 1), "11"), (("agent", 3), "11"), (("agent_guarded", 1), "04"), (("agent_guarded", 3), "04")]
+    assert not any(by[k][i]["fix_ok"] for k, i in norm)
+    diff = [(n, i) for n in (1, 2, 3) for i in by[("agent", n)] if by[("agent", n)][i]["fix_ok"] != by[("agent_strict", n)][i]["fix_ok"]]
+    assert diff == [(2, "08")] and not by[("agent", 2)]["08"]["normalized_applies"]
+    assert [sum(x.get("apply_only_failed") or 0 for x in by[(c, n)].values()) for c in ("agent", "agent_strict", "agent_guarded")
+            for n in (1, 2, 3)] == [0, 0, 0, 2, 2, 1, 1, 1, 0]
+    # 정책 거부: agent_guarded 3회 각 1건, 모두 11의 재현 테스트, agent도 11 실패
+    denied = [(n, i, d["tool"]) for n in (1, 2, 3) for i, x in by[("agent_guarded", n)].items() for d in x.get("policy_denied") or []]
+    assert denied == [(n, "11", "write_test") for n in (1, 2, 3)]
+    assert not any(by[("agent", n)]["11"]["fix_ok"] for n in (1, 2, 3))
+    # 붙들 장애
+    st = {c: {h: "".join({"fixed_candidate": "F", "unverified_candidate": "U"}.get(by[(c, n)][h]["agent_status"], "-")
+                         for n in (1, 2, 3)) for h in ("h1", "h2", "h3")} for c in ("alert_typed", "alert_untyped")}
+    assert st == {"alert_typed": {"h1": "FFF", "h2": "---", "h3": "UUU"}, "alert_untyped": {"h1": "UUU", "h2": "UUU", "h3": "UUU"}}
+    assert all("직전과 같은 수정안" in json.dumps(by[("alert_typed", n)]["h2"], ensure_ascii=False) for n in (1, 2, 3))
+    assert not any(x["agent_status"] == "fixed_candidate" and not x["fix_ok"]
+                   for c in ("alert_typed", "alert_untyped") for n in (1, 2, 3) for x in by[(c, n)].values())

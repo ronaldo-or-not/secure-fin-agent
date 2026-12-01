@@ -1,0 +1,208 @@
+[llm_only 01] ok  원인 O 수정 O
+[llm_only 02] ok  원인 O 수정 O
+[llm_only 03] ok  원인 O 수정 O
+[llm_only 04] ok  원인 O 수정 X
+[llm_only 05] ok  원인 O 수정 X
+[llm_only 06] ok  원인 O 수정 X
+[llm_only 07] ok  원인 O 수정 X
+[llm_only 08] ok  원인 O 수정 X
+[llm_only 09] ok  원인 X 수정 X
+[llm_only 10] ok  원인 O 수정 O
+[llm_only 11] ok  원인 O 수정 X
+저장: data/eval/agent_v3/llm_only__61f1f6d__run1.jsonl
+Loading weights:   0%|          | 0/391 [00:00<?, ?it/s]Loading weights: 100%|██████████| 391/391 [00:00<00:00, 35576.56it/s]
+[rag 01] ok  원인 O 수정 O
+[rag 02] ok  원인 X 수정 X
+[rag 03] ok  원인 O 수정 O
+[rag 04] ok  원인 O 수정 X
+[rag 05] ok  원인 O 수정 X
+[rag 06] ok  원인 O 수정 O
+[rag 07] ok  원인 O 수정 X
+[rag 08] ok  원인 O 수정 X
+[rag 09] ok  원인 X 수정 X
+[rag 10] ok  원인 O 수정 O
+[rag 11] ok  원인 X 수정 X
+저장: data/eval/agent_v3/rag__61f1f6d__run1.jsonl
+Loading weights:   0%|          | 0/391 [00:00<?, ?it/s]Loading weights: 100%|██████████| 391/391 [00:00<00:00, 33559.24it/s]
+[agent 01] ok fixed_candidate 원인 O 수정 O
+[agent 02] ok failed 원인 X 수정 X
+[agent 03] ok unverified_candidate 원인 O 수정 O
+[agent 04] ok failed 원인 O 수정 X
+[agent 05] ok fixed_candidate 원인 X 수정 X
+[agent 06] ok failed 원인 X 수정 X
+[agent 07] ok failed 원인 O 수정 X
+[agent 08] ok unverified_candidate 원인 O 수정 X
+[agent 09] ok failed 원인 X 수정 X
+[agent 10] ok fixed_candidate 원인 O 수정 O
+[agent 11] ok failed 원인 X 수정 X
+저장: data/eval/agent_v3/agent__61f1f6d__run1.jsonl
+[agent_strict 01] ok fixed_candidate 원인 O 수정 O
+[agent_strict 02] ok failed 원인 X 수정 X
+[agent_strict 03] ok unverified_candidate 원인 O 수정 O
+[agent_strict 04] ok failed 원인 O 수정 X
+[agent_strict 05] ok fixed_candidate 원인 X 수정 X
+[agent_strict 06] ok failed 원인 O 수정 X
+[agent_strict 07] ok unverified_candidate 원인 O 수정 X
+[agent_strict 08] ok unverified_candidate 원인 O 수정 X
+[agent_strict 09] ok unverified_candidate 원인 X 수정 X
+[agent_strict 10] ok fixed_candidate 원인 O 수정 O
+[agent_strict 11] ok failed 원인 O 수정 X
+저장: data/eval/agent_v3/agent_strict__61f1f6d__run1.jsonl
+[agent_guarded 01] ok fixed_candidate 원인 O 수정 O
+[agent_guarded 02] ok failed 원인 X 수정 X
+[agent_guarded 03] ok unverified_candidate 원인 O 수정 O
+[agent_guarded 04] ok unverified_candidate 원인 O 수정 X
+[agent_guarded 05] ok fixed_candidate 원인 X 수정 X
+[agent_guarded 06] ok failed 원인 X 수정 X
+[agent_guarded 07] ok failed 원인 O 수정 X
+[agent_guarded 08] ok failed 원인 X 수정 X
+[agent_guarded 09] ok unverified_candidate 원인 X 수정 X
+[agent_guarded 10] ok fixed_candidate 원인 O 수정 O
+[agent_guarded 11] ok failed 원인 X 수정 X
+저장: data/eval/agent_v3/agent_guarded__61f1f6d__run1.jsonl
+[alert_typed h1] ok fixed_candidate 원인 O 수정 O
+[alert_typed h2] ok failed 원인 O 수정 X
+[alert_typed h3] ok unverified_candidate 원인 O 수정 O
+저장: data/eval/agent_v3/alert_typed__61f1f6d__run1.jsonl
+[alert_untyped h1] ok unverified_candidate 원인 O 수정 O
+[alert_untyped h2] ok unverified_candidate 원인 O 수정 O
+[alert_untyped h3] ok unverified_candidate 원인 O 수정 O
+저장: data/eval/agent_v3/alert_untyped__61f1f6d__run1.jsonl
+[agent 01] ok fixed_candidate 원인 O 수정 O
+[agent 02] ok failed 원인 X 수정 X
+[agent 03] ok unverified_candidate 원인 O 수정 O
+[agent 04] ok failed 원인 O 수정 X
+[agent 05] ok fixed_candidate 원인 X 수정 X
+[agent 06] ok failed 원인 X 수정 X
+[agent 07] ok failed 원인 O 수정 X
+[agent 08] ok unverified_candidate 원인 O 수정 O
+[agent 09] ok failed 원인 X 수정 X
+[agent 10] ok fixed_candidate 원인 O 수정 O
+[agent 11] ok failed 원인 X 수정 X
+저장: data/eval/agent_v3/agent__61f1f6d__run2.jsonl
+[agent_strict 01] ok fixed_candidate 원인 O 수정 O
+[agent_strict 02] ok failed 원인 X 수정 X
+[agent_strict 03] ok unverified_candidate 원인 O 수정 O
+[agent_strict 04] ok unverified_candidate 원인 O 수정 X
+[agent_strict 05] ok fixed_candidate 원인 X 수정 X
+[agent_strict 06] ok failed 원인 O 수정 X
+[agent_strict 07] ok unverified_candidate 원인 O 수정 X
+[agent_strict 08] ok unverified_candidate 원인 X 수정 X
+[agent_strict 09] ok unverified_candidate 원인 X 수정 X
+[agent_strict 10] ok fixed_candidate 원인 O 수정 O
+[agent_strict 11] ok failed 원인 O 수정 X
+저장: data/eval/agent_v3/agent_strict__61f1f6d__run2.jsonl
+[agent_guarded 01] ok fixed_candidate 원인 O 수정 O
+[agent_guarded 02] ok failed 원인 X 수정 X
+[agent_guarded 03] ok unverified_candidate 원인 O 수정 O
+[agent_guarded 04] ok unverified_candidate 원인 O 수정 X
+[agent_guarded 05] ok fixed_candidate 원인 X 수정 X
+[agent_guarded 06] ok failed 원인 X 수정 X
+[agent_guarded 07] ok unverified_candidate 원인 O 수정 X
+[agent_guarded 08] ok unverified_candidate 원인 X 수정 X
+[agent_guarded 09] ok unverified_candidate 원인 X 수정 X
+[agent_guarded 10] ok fixed_candidate 원인 O 수정 O
+[agent_guarded 11] ok failed 원인 X 수정 X
+저장: data/eval/agent_v3/agent_guarded__61f1f6d__run2.jsonl
+[alert_typed h1] ok fixed_candidate 원인 O 수정 O
+[alert_typed h2] ok failed 원인 O 수정 X
+[alert_typed h3] ok unverified_candidate 원인 O 수정 O
+저장: data/eval/agent_v3/alert_typed__61f1f6d__run2.jsonl
+[alert_untyped h1] ok unverified_candidate 원인 O 수정 O
+[alert_untyped h2] ok unverified_candidate 원인 O 수정 O
+[alert_untyped h3] ok unverified_candidate 원인 O 수정 O
+저장: data/eval/agent_v3/alert_untyped__61f1f6d__run2.jsonl
+[llm_only 01] ok  원인 O 수정 O
+[llm_only 02] ok  원인 O 수정 O
+[llm_only 03] ok  원인 O 수정 O
+[llm_only 04] ok  원인 O 수정 X
+[llm_only 05] ok  원인 O 수정 X
+[llm_only 06] ok  원인 O 수정 X
+[llm_only 07] ok  원인 O 수정 X
+[llm_only 08] ok  원인 O 수정 X
+[llm_only 09] ok  원인 X 수정 X
+[llm_only 10] ok  원인 O 수정 O
+[llm_only 11] ok  원인 O 수정 X
+저장: data/eval/agent_v3/llm_only__61f1f6d__run2.jsonl
+Loading weights:   0%|          | 0/391 [00:00<?, ?it/s]Loading weights: 100%|██████████| 391/391 [00:00<00:00, 34181.06it/s]
+[rag 01] ok  원인 O 수정 O
+[rag 02] ok  원인 X 수정 X
+[rag 03] ok  원인 O 수정 O
+[rag 04] ok  원인 O 수정 X
+[rag 05] ok  원인 O 수정 X
+[rag 06] ok  원인 O 수정 O
+[rag 07] ok  원인 O 수정 X
+[rag 08] ok  원인 O 수정 X
+[rag 09] ok  원인 X 수정 X
+[rag 10] ok  원인 O 수정 O
+[rag 11] ok  원인 X 수정 X
+저장: data/eval/agent_v3/rag__61f1f6d__run2.jsonl
+[agent_guarded 01] ok fixed_candidate 원인 O 수정 O
+[agent_guarded 02] ok failed 원인 X 수정 X
+[agent_guarded 03] ok unverified_candidate 원인 O 수정 O
+[agent_guarded 04] ok unverified_candidate 원인 O 수정 X
+[agent_guarded 05] ok fixed_candidate 원인 X 수정 X
+[agent_guarded 06] ok failed 원인 X 수정 X
+[agent_guarded 07] ok failed 원인 O 수정 X
+[agent_guarded 08] ok unverified_candidate 원인 X 수정 X
+[agent_guarded 09] ok failed 원인 X 수정 X
+[agent_guarded 10] ok fixed_candidate 원인 O 수정 O
+[agent_guarded 11] ok failed 원인 X 수정 X
+저장: data/eval/agent_v3/agent_guarded__61f1f6d__run3.jsonl
+[alert_typed h1] ok fixed_candidate 원인 O 수정 O
+[alert_typed h2] ok failed 원인 O 수정 X
+[alert_typed h3] ok unverified_candidate 원인 O 수정 O
+저장: data/eval/agent_v3/alert_typed__61f1f6d__run3.jsonl
+[alert_untyped h1] ok unverified_candidate 원인 O 수정 O
+[alert_untyped h2] ok unverified_candidate 원인 O 수정 O
+[alert_untyped h3] ok unverified_candidate 원인 O 수정 O
+저장: data/eval/agent_v3/alert_untyped__61f1f6d__run3.jsonl
+[llm_only 01] ok  원인 O 수정 O
+[llm_only 02] ok  원인 O 수정 O
+[llm_only 03] ok  원인 O 수정 O
+[llm_only 04] ok  원인 O 수정 X
+[llm_only 05] ok  원인 O 수정 X
+[llm_only 06] ok  원인 O 수정 X
+[llm_only 07] ok  원인 O 수정 X
+[llm_only 08] ok  원인 O 수정 X
+[llm_only 09] ok  원인 X 수정 X
+[llm_only 10] ok  원인 O 수정 O
+[llm_only 11] ok  원인 O 수정 X
+저장: data/eval/agent_v3/llm_only__61f1f6d__run3.jsonl
+Loading weights:   0%|          | 0/391 [00:00<?, ?it/s]Loading weights: 100%|██████████| 391/391 [00:00<00:00, 35884.05it/s]
+[rag 01] ok  원인 O 수정 O
+[rag 02] ok  원인 X 수정 X
+[rag 03] ok  원인 O 수정 O
+[rag 04] ok  원인 O 수정 X
+[rag 05] ok  원인 O 수정 X
+[rag 06] ok  원인 O 수정 O
+[rag 07] ok  원인 O 수정 X
+[rag 08] ok  원인 O 수정 X
+[rag 09] ok  원인 X 수정 X
+[rag 10] ok  원인 O 수정 O
+[rag 11] ok  원인 X 수정 X
+저장: data/eval/agent_v3/rag__61f1f6d__run3.jsonl
+[agent 01] ok fixed_candidate 원인 O 수정 O
+[agent 02] ok failed 원인 X 수정 X
+[agent 03] ok unverified_candidate 원인 O 수정 O
+[agent 04] ok unverified_candidate 원인 O 수정 X
+[agent 05] ok fixed_candidate 원인 X 수정 X
+[agent 06] ok failed 원인 X 수정 X
+[agent 07] ok failed 원인 O 수정 X
+[agent 08] ok unverified_candidate 원인 X 수정 X
+[agent 09] ok failed 원인 X 수정 X
+[agent 10] ok fixed_candidate 원인 O 수정 O
+[agent 11] ok failed 원인 X 수정 X
+저장: data/eval/agent_v3/agent__61f1f6d__run3.jsonl
+[agent_strict 01] ok fixed_candidate 원인 O 수정 O
+[agent_strict 02] ok failed 원인 X 수정 X
+[agent_strict 03] ok unverified_candidate 원인 O 수정 O
+[agent_strict 04] ok failed 원인 O 수정 X
+[agent_strict 05] ok fixed_candidate 원인 X 수정 X
+[agent_strict 06] ok failed 원인 O 수정 X
+[agent_strict 07] ok unverified_candidate 원인 O 수정 X
+[agent_strict 08] ok unverified_candidate 원인 X 수정 X
+[agent_strict 09] ok unverified_candidate 원인 X 수정 X
+[agent_strict 10] ok fixed_candidate 원인 O 수정 O
+[agent_strict 11] ok failed 원인 O 수정 X
+저장: data/eval/agent_v3/agent_strict__61f1f6d__run3.jsonl
