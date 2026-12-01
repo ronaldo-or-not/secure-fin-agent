@@ -506,5 +506,48 @@ def test_agent_eval_v3_interpretation_claims_match_results():
                          for n in (1, 2, 3)) for h in ("h1", "h2", "h3")} for c in ("alert_typed", "alert_untyped")}
     assert st == {"alert_typed": {"h1": "FFF", "h2": "---", "h3": "UUU"}, "alert_untyped": {"h1": "UUU", "h2": "UUU", "h3": "UUU"}}
     assert all("직전과 같은 수정안" in json.dumps(by[("alert_typed", n)]["h2"], ensure_ascii=False) for n in (1, 2, 3))
+    for n in (1, 2, 3):   # h1: 두 조건 모두 floor_unit의 같은 줄을 고침. h2: 되돌려진 수정 = 예외 종류 없는 조건이 성공한 변경
+        for c in ("alert_typed", "alert_untyped"):
+            assert "-    return (amount / u).to_integral_value(rounding=ROUND_DOWN) * u" in by[(c, n)]["h1"]["result"]["diff"]
+        fix = "return VatResult(int(total - vat), int(vat), int(total))"
+        assert by[("alert_typed", n)]["h2"]["result"]["edits"][-1]["replace"] == fix
+        assert "+    " + fix in by[("alert_untyped", n)]["h2"]["result"]["diff"] and by[("alert_untyped", n)]["h2"]["fix_ok"]
     assert not any(x["agent_status"] == "fixed_candidate" and not x["fix_ok"]
                    for c in ("alert_typed", "alert_untyped") for n in (1, 2, 3) for x in by[(c, n)].values())
+
+
+def test_readme_resume_numbers_match_records():
+    from secure_fin_agent.eval import agent_eval_v3 as v
+
+    runs = [r for r in v.load_runs() if r["complete"]]
+    if not runs:
+        pytest.skip("v3 결과 없음")
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    retro = (PROJECT_ROOT / "docs" / "retro-week3.md").read_text(encoding="utf-8")
+    avg = v.averaged_runs(runs)
+    agent = [r["rows"] for r in avg["agent"]]
+    vals = [r["summary"]["fix_ok"] for r in avg["agent"]]
+    assert f"Agent 평균 {sum(vals) / 3:.2f}/11 (범위 {min(vals)}~{max(vals)})" in readme
+    assert {r["summary"]["fix_ok"] for r in avg["llm_only"]} == {4} == {r["summary"]["fix_ok"] for r in avg["rag"]}
+    causes = sorted({sum(x["cause_ok"] for x in rows) for rows in agent})
+    assert f"Agent {causes[0]}~{causes[-1]}/11 (마지막 수정안 기준), LLM 단독 10/11" in readme
+    assert {sum(x["cause_ok"] for x in r["rows"]) for r in avg["llm_only"]} == {10}
+    attempts = {f"{sum(x['attempts'] for x in rows) / len(rows):.2f}" for rows in agent}
+    assert attempts == {"2.18"} and "장애당 평균 2.18회" in readme
+    bad = ", ".join(f"{sum(not x['fix_ok'] for x in rows if x['agent_status'] in v.CANDIDATES)}/"
+                    f"{sum(x['agent_status'] in v.CANDIDATES for x in rows)}" for rows in agent)
+    assert f"숨긴 테스트 실패 회차별 {bad}" in readme
+    (e2e,) = [json.loads(f.read_text(encoding="utf-8")) for f in (PROJECT_ROOT / "data" / "pipeline").glob("day19-e2e-*.json")]
+    text = json.dumps(e2e)
+    assert "112.1" in text and "122.4" in text
+    assert "Agent 결과 112.1초, 반영 122.4초" in readme and "122.4초" in retro
+    (opt,) = [json.loads(f.read_text(encoding="utf-8")) for f in (PROJECT_ROOT / "data" / "eval" / "opt").glob("index-*.json")]
+    before, after = (opt["conditions"][k][1:] for k in ("before_reload_each", "after_reuse"))
+    rng = lambda xs: f"{min(xs):.2f}~{max(xs):.2f}"
+    assert (rng([x["total_s"] for x in before]), rng([x["total_s"] for x in after])) == ("3.11~3.41", "0.18~0.24")
+    assert all(x["encoder_seconds"] == 0 for x in after)
+    case = (PROJECT_ROOT / "docs" / "case-study.md").read_text(encoding="utf-8")
+    assert "Agent 3.33, LLM 단독 4.00, RAG 4.00" in case and "122.4초" in case
+    for doc in (readme, retro, case):
+        assert "3.11~3.41초 → 0.18~0.24초" in doc and "4.6배" in doc and "8.3배" in doc
+    assert "agent 3.33, LLM 단독 4.00, RAG 4.00, find 허용 끔 3.00, 정책 계층 3.00" in retro
