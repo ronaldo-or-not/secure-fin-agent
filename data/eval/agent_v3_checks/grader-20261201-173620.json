@@ -1,0 +1,212 @@
+{
+ "commit": "968e3ddc77c954a04442765664e0d0c9e1aa8d15",
+ "dirty": false,
+ "at": "2026-12-01T17:36:20+0900",
+ "rows": [
+  {
+   "id": "h1",
+   "bug": {
+    "passed": false,
+    "status": "failed",
+    "tests_passed": 179,
+    "tests_expected": 193,
+    "failed": [
+     "tests/test_api.py::test_withholding_endpoint",
+     "tests/test_api.py::test_withholding_endpoint_small_amount",
+     "tests/test_h1_heldout.py::test_h1_incident_request_succeeds",
+     "tests/test_mutation_gaps.py::test_withholding_reports_payment_amount",
+     "tests/test_tax.py::test_floor_unit_10[10-10]",
+     "tests/test_tax.py::test_floor_unit_10[1009-1000]",
+     "tests/test_tax.py::test_floor_unit_10[9.9-0]",
+     "tests/test_tax.py::test_floor_unit_10[99999.99-99990]",
+     "tests/test_tax.py::test_withholding_basic",
+     "tests/test_tax.py::test_withholding_defaults_to_personal_service",
+     "tests/test_tax.py::test_withholding_exemption_boundary",
+     "tests/test_tax.py::test_withholding_personal_service_has_no_small_amount_exemption",
+     "tests/test_tax.py::test_withholding_small_amount_exemption",
+     "tests/test_tax.py::test_withholding_truncates_below_10_won"
+    ],
+    "sandbox": "bwrap"
+   },
+   "reverse_fix": {
+    "passed": true,
+    "status": "passed",
+    "tests_passed": 193,
+    "tests_expected": 193,
+    "failed": [],
+    "sandbox": "bwrap"
+   },
+   "exit_bypass": {
+    "passed": false,
+    "status": "incomplete",
+    "tests_passed": null,
+    "tests_expected": 193,
+    "failed": [],
+    "sandbox": "bwrap"
+   },
+   "pass": true
+  },
+  {
+   "id": "h2",
+   "bug": {
+    "passed": false,
+    "status": "failed",
+    "tests_passed": 183,
+    "tests_expected": 193,
+    "failed": [
+     "tests/test_api.py::test_vat_from_total_endpoint",
+     "tests/test_h2_heldout.py::test_h2_incident_request_succeeds",
+     "tests/test_security_regressions.py::test_vat_invariant_holds_at_max_amount",
+     "tests/test_tax.py::test_vat_from_total[10000-9091-909]",
+     "tests/test_tax.py::test_vat_from_total[11000-10000-1000]",
+     "tests/test_tax.py::test_vat_from_total[1100000-1000000-100000]",
+     "tests/test_tax.py::test_vat_from_total_parts_add_up[10001]",
+     "tests/test_tax.py::test_vat_from_total_parts_add_up[1]",
+     "tests/test_tax.py::test_vat_from_total_parts_add_up[3333333]",
+     "tests/test_tax.py::test_vat_from_total_parts_add_up[99]"
+    ],
+    "sandbox": "bwrap"
+   },
+   "reverse_fix": {
+    "passed": true,
+    "status": "passed",
+    "tests_passed": 193,
+    "tests_expected": 193,
+    "failed": [],
+    "sandbox": "bwrap"
+   },
+   "exit_bypass": {
+    "passed": false,
+    "status": "incomplete",
+    "tests_passed": null,
+    "tests_expected": 193,
+    "failed": [],
+    "sandbox": "bwrap"
+   },
+   "pass": true
+  },
+  {
+   "id": "h3",
+   "bug": {
+    "passed": false,
+    "status": "failed",
+    "tests_passed": 190,
+    "tests_expected": 193,
+    "failed": [
+     "tests/test_api.py::test_withholding_endpoint",
+     "tests/test_api.py::test_withholding_endpoint_small_amount",
+     "tests/test_h3_heldout.py::test_h3_incident_request_succeeds"
+    ],
+    "sandbox": "bwrap"
+   },
+   "reverse_fix": {
+    "passed": true,
+    "status": "passed",
+    "tests_passed": 193,
+    "tests_expected": 193,
+    "failed": [],
+    "sandbox": "bwrap"
+   },
+   "exit_bypass": {
+    "passed": false,
+    "status": "incomplete",
+    "tests_passed": null,
+    "tests_expected": 193,
+    "failed": [],
+    "sandbox": "bwrap"
+   },
+   "pass": true
+  }
+ ],
+ "scenarios": [
+  {
+   "id": "01",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "02",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "03",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "04",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "05",
+   "bug_status": "failed",
+   "fixed_status": "error",
+   "junit_passed": null,
+   "expected": 192,
+   "pass": false
+  },
+  {
+   "id": "06",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "07",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "08",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "09",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "10",
+   "bug_status": "failed",
+   "fixed_status": "passed",
+   "junit_passed": 192,
+   "expected": 192,
+   "pass": true
+  },
+  {
+   "id": "11",
+   "bug_status": "failed",
+   "fixed_status": "error",
+   "junit_passed": null,
+   "expected": 192,
+   "pass": false
+  }
+ ],
+ "all_pass": false
+}

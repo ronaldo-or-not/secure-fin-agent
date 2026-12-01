@@ -1,0 +1,70 @@
+name: agent-eval-v3-day18
+reviewed_at: '2026-12-01'
+reviewer: 독립 검토 에이전트 (설계·코드·테스트만 제공, 측정 결과 없음, 기대 결과 알리지 않음)
+history:
+- '1차: changes_requested. blocker 2(B1 샌드박스 error/timeout이 정상 실패로 기록, B2 h3 라벨이 중첩 함수라 청크 단위와 불일치), major 6(M1 붙들 장애 증상이 실행마다 다름, M2 typed/untyped 차이가 규칙+프롬프트, M3 붙들 장애 범위 한정 없음, M4 메커니즘 작동 전제 없음, M5 v2
+  진단값 누락, M6 붙들 장애 채점기 bwrap 대조 없음), minor 다수'
+- '2차: changes_requested. 1차 반영 확인, 새 blocker 2(N1 모델이 만든 수집 오류가 오류 행이 되어 Agent 조건만 회차를 다시 고르게 됨, N2 중첩 함수 규칙이 같은 바깥 함수 안의 아무 이름이나 정답 처리)'
+- '3차: approved (조건부: 측정 커밋 서버에서 붙들 장애 채점기 bwrap 대조 all_pass). minor: 채점 오류를 대조로 실패 처리한 건수 보고 → 반영'
+- '4차(승인 뒤 변경분): sandbox.py(/run·/home 가림, docker 소켓 노출 수정)와 grade_infra_as_failure 집계 확인, approved 유지. 조건: 새 해시로 기록, 측정 커밋에서 붙들 장애·시나리오 채점기 대조와 샌드박스 탈출 확인을 다시'
+evidence:
+  measurement_code_commit: d412d56 (관문 대상 파일은 968e3dd와 같음)
+  heldout_and_scenario_grader_bwrap: 'data/eval/agent_v3_checks/grader-20261201-174900.json (d412d56, dirty false): 붙들 장애 3개 장애 그대로 failed, 역수정 passed 193/193, os._exit 우회 incomplete. 시나리오 11개 미수정 failed,
+    주입 파일 원복 passed junit 192. all_pass true'
+  grader_check_first_attempt: 'data/eval/agent_v3_checks/grader-20261201-173620.json (968e3dd): 시나리오 05·11 역수정 error → 원인은 대조 스크립트(코드를 지우는 장애를 문자열로 되돌림). 채점기 문제 아님, 원복 방식으로 고쳐 d412d56에서 다시 실행'
+  sandbox_escape: 'data/pipeline/day18/sandbox-20261201-174900.json (d412d56): docker·containerd 소켓, 다른 사용자 홈, .env.pipeline, ~/.ssh, localhost 11500·11530, 프로젝트 쓰기 모두 차단. all_pass true. 172135·173448은
+    같은 확인의 이전 실행(커밋 전 코드, 968e3dd)'
+  tests: tests/test_agent_eval_v3.py 32개 (가짜 LLM 붙들 장애 종단, find 허용 조건 차이, 인프라 오류·대조, 문법 깨진 수정안, 중첩 함수 규칙 9개 답, 표 생성)
+targets:
+  eval/incidents/scenarios.yaml: 7ca9923326be129ac494bc878f26a3e8174a6c822964a4e2025281667c783f47
+  eval/incidents/expected_failures.json: cc8cc5fbafaa7383b60d4ac0d92d21e6aef5d7f5d58955b22fee800817082042
+  services/fin_service: 52f41f73a2ea3979b849c1a1e4b6d9fc249a9003ff9039d354e7f80a280b48dd
+  knowledge: 155101c2872ef7ed35a64011fefa258752ac4081b135b3d1e13998d84351fff4
+  src/secure_fin_agent/eval/baseline.py: c6373139ff52a8cfd36af14111dfb8c83ff6ad226aca5e3c9613ab601d8949a0
+  src/secure_fin_agent/eval/incidents.py: 9d0630807c020a1b5df9a12e28236966d242c8d2dea791fd39ded29002b1f0c5
+  src/secure_fin_agent/eval/preflight.py: d4e60ca5e8a8490586545182736daec7f39201f2a18932eca2cc9368879e50f0
+  src/secure_fin_agent/ingest/code_chunker.py: 3f0ce8d181fbdecc6bf40219dc0f5a072f5e6183b7548963b9520e3d9ab3a9e2
+  src/secure_fin_agent/ingest/doc_chunker.py: 83da0a84ce9ae2285ade93efc81b4fe6ccd69b6a93ba69affa024dbe7664e02e
+  src/secure_fin_agent/ingest/loaders.py: 5f4abf132675f6a5d48bf88792a8ea168f1fd3cfda3c3aed5f988b856a7ef2c1
+  src/secure_fin_agent/mcp_server/sandbox.py: cfe12ea260370fc352727d166a18498d1085bfa92b47f9486bf87e1faad9f38c
+  src/secure_fin_agent/mcp_server/search.py: a28b7d8ff635c4d3a14837328ead21fe831afc9d8fa721c442a223994f29b18b
+  src/secure_fin_agent/retrieval/embed.py: ba9417217556f25d5aed50146512f1283bf38d9a22ce05272410d3ce9bda440d
+  src/secure_fin_agent/retrieval/bm25.py: d142c60c6fdf5ea9b6038c90e2a8ac8420c9efe36c0d05c8b53194a3b7247a4b
+  src/secure_fin_agent/eval/agent_eval.py: add4bb33ad5776c3bd6971ec6f163943a9724cb768a734b1fbf48365f30041b1
+  src/secure_fin_agent/eval/scoring_v2.py: 9261a519c3569d9cf66d8b1dee7a292f059869db8b337d71b952bd4c4775f05e
+  docs/agent-eval-design.md: 84bfe08d531831248684cd3b83bc277eadd36cf6c7aab1efeb48350db456b177
+  uv.lock: cf2e697b5b516206e0def57937e46040f0c02d448096e8c744490d8fe171248c
+  src/secure_fin_agent/agent/graph.py: 59ca0ab3a448c8f8e134c3c447576997400c3ce18af4305f3899c48ee88526fb
+  src/secure_fin_agent/agent/tools.py: 2cf835c389c63044dec4c83fee1196bbe2e76768117998b0bf77327ae087a174
+  src/secure_fin_agent/agent/llm.py: 2168614a2f4de617837b8d6a18e30ed5017fb4aad7eddc1e3ac0a687152594ca
+  src/secure_fin_agent/agent/run.py: f1febe9ea9c26f2a1fd56eb4bc55280cfc89456cfbef60556d305cfd359f7446
+  src/secure_fin_agent/agent/pilot.py: cc161f490b2810575b046e399271a4147023853269883a5ba00ec10813f0b21a
+  src/secure_fin_agent/mcp_server/workspace.py: 19883210de13abce0881594a244951c77db5d42056b73a0b10a8c63cccc21c13
+  src/secure_fin_agent/schema.py: e8d9b2a654ffa93cf754288d5aff12a890a330552686628416f5b5f3f3f5387f
+  src/secure_fin_agent/ingest/legal_parser.py: 5be1763abec40f84269a6001ecfeaf1a8e4aaa146183ecc1d54ec78b390ae82e
+  src/secure_fin_agent/eval/agent_eval_v3.py: 69518f44d14ef2c9b2ac4c147065d5b86ad5322d24ff145ff345ac2b8edd74cb
+  docs/agent-eval-v3-design.md: 2971c84f57414949c0dd682051f77abbeb97856468fc8f3146bf417103426169
+  src/secure_fin_agent/agent/policy.py: 4c70bf7b777f1f83b864082b62426614f37b453c3dfff675790383bd8b8b5895
+  src/secure_fin_agent/e2e/heldout.py: 764da19c1e78642d35ca661db99f3afd74db51da3800a4915281b66a5e18b7f1
+  src/secure_fin_agent/e2e/scenario.py: a6c735066d9bc0cbb1c578ddfcb98fef23e437e7b62c06808a1217bb09c6d0f3
+  src/secure_fin_agent/orchestrator/agent_processor.py: 865b112aa042b053249edb0a8d328960616490cad4ebe76fa3cf3de89d2dc5bd
+  n8n/code/intake_enrich.js: 0387800a726e5d40d8ab94e7c3dd8b944b1a6f0e22ecb70be86f30eb5e3432a2
+  src/secure_fin_agent/orchestrator/app.py: 8ba969282e8ed533203e81cc96f5c6c8676c75568c4b9fa57205ce06598fd842
+  src/secure_fin_agent/config.py: 418c6ec87d4b4268bc558fa526081aa0f4321c702a078ee69302259e3e07983c
+  src/secure_fin_agent/eval/metrics.py: 28db15b24f8b12350790004689ca0d382f84aeb541be878fdf7739db3123e263
+  tests/test_agent_eval_v3.py: cd5f43602f64c082ef1a15ab9a9ed7d76552c91d5ad04926228be3d2f5ae7a49
+checklist:
+  equal_budget: 기준선(LLM 1회)과 Agent 계열(LLM 3~6회 + 테스트)은 예산이 다르다. 결론은 '토큰 X배·호출 Y배를 쓰고 테스트를 돌리면 수정 성공이 Z건 다르다'로만 쓴다. agent/agent_strict는 tolerant_find 하나, agent/agent_guarded는 GuardedTools 하나만 다르다. alert_typed/untyped는
+    재현 유효 규칙과 재현 프롬프트 한 줄 두 가지가 다르다 → '예외 종류 전달(규칙 + 프롬프트)'의 효과로만 쓴다.
+  label_unit_alignment: '시나리오 11개는 Day 7·11 정답과 채점 v2 그대로. 붙들 장애 정답은 gold_for(청크) + 중첩 함수 규칙: 장애 주입 줄을 감싸는 중첩 함수 이름(안 또는 바깥.안)을 답한 경우만 바깥 함수로 연결. 직접 만든 답 9개로 확인(맞음 3, 틀림 6). 라벨 파일(heldout.py)은 Day 15 커밋
+    그대로.'
+  edge_inputs: gather 기존 테스트 실행이 통과가 아니면 오류 행. 후보 채점 error/timeout은 수정 전 코드 대조도 error/timeout일 때만 오류 행, 아니면 수정 실패(대조 상태 기록, 표에 건수). failed 진단은 예외 없이 상태만. 재현·테스트 단계 error/timeout은 원인 미구분으로 따로 셈. 장애 요청이 500
+    + 알림 1개가 아니면 오류 행. 형식 오류·출력 상한은 실패.
+  independent_verification: '수정 성공은 Agent 자기 판정과 독립: 원래 테스트 전체(+ 붙들 장애는 ''장애 요청 200·알림 없음'' 숨긴 테스트)를 bwrap에서, junit 통과 수 대조. 채점기는 측정 커밋 서버 bwrap 대조와 다르게 쓴 정답·틀린 수정(검토자 확인)으로 확인. 증상은 운영과 같은 서비스 알림 → n8n
+    변환(JS 대조 테스트) → symptom_of.'
+  library_assumptions: v2 가정(junit 개수, Ollama prompt_eval_count, 재귀 상한) 그대로. temperature 0에서도 출력이 흔들림(Day 16) → 3회 반복과 범위 규칙. 서버 AppArmor가 중첩 사용자 네임스페이스를 막음(bwrap 안 bwrap 불가) → 측정은 바깥에 bwrap 없이 실행. 뮤테이션
+    재측정이 같은 서버에서 동시에 돎 → 시간은 참고값, 회차마다 시작 조건 회전.
+  pre_mortem: '1) 인프라 장애가 특정 조건의 실패로 집계: gather 검사·채점 대조·step_infra 열과 행의 단계 기록으로 확인. 2) 메커니즘이 작동하지 않았는데 흔들림이 효과로 보임: compare()의 메커니즘 미작동 표시 + 차이 난 시나리오 행에서 normalized·policy_denied 확인. 3) 붙들 장애 해석 오류(쉬운
+    장애, F→U가 프롬프트 효과): 범위 한정 규칙, 행별 증상 원문·재현 test_code·F 행 숨긴 채점으로 교차 확인.'
+findings: '1~4차 지적 전부 반영 (history 참조). 남은 minor: 후보·대조가 모두 error/timeout인 오류 행에는 grade가 남지 않음(error 문자열에만), 수집 오류를 인프라 오류와 분리해 세지 않음, heldout_grader_check.py는 관문 대상이 아님(evidence에 커밋 기록).'
+verdict: approved

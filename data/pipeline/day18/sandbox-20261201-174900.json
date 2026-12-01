@@ -1,0 +1,17 @@
+{
+ "commit": "d412d56bba24194d19d8098b775162138484c1b6",
+ "dirty": false,
+ "at": "2026-12-01T17:49:00+0900",
+ "results": {
+  "docker_socket": "blocked: FileNotFoundError",
+  "docker_socket_run": "blocked: FileNotFoundError",
+  "containerd_socket": "blocked: FileNotFoundError",
+  "list_other_homes": "blocked: FileNotFoundError",
+  "read_env_pipeline": "blocked: FileNotFoundError",
+  "read_ssh_dir": "blocked: FileNotFoundError",
+  "ollama_tcp": "blocked: ConnectionRefusedError",
+  "redis_proxy_tcp": "blocked: ConnectionRefusedError",
+  "write_project": "blocked: 호스트에 안 생김 (tmpfs) / 샌드박스 안 결과 allowed: 1"
+ },
+ "all_pass": true
+}
