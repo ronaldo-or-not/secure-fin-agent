@@ -603,3 +603,30 @@ def test_heartbeat_does_not_take_back_a_message_reclaimed_by_another_worker(r):
 def test_retry_idle_must_exceed_heartbeat(r):
     with pytest.raises(ValueError):
         Worker(IncidentStore(r), "w", lambda inc: {}, heartbeat_s=30, retry_idle_ms=30_000)
+
+
+# ── Day 23: 뮤테이션 3차(Day 18)에서 남긴 공백 중 안전 관련 (판정표 eval/mutation/verdicts-day18.yaml의 사유 코드) ──
+
+def test_worker_failure_note_is_not_written_after_someone_else_moved_the_incident(r):
+    # NOTE_ONLY_IN: 처리 중에 다른 워커가 결과를 반영한 뒤 처리 함수가 예외를 던진다.
+    # 워커가 only_in을 넘기지 않으면 '검증 대기' 상태에 실패 메모가 남는다 (Day 13 감사 검사가 위조로 판정한 경우)
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+
+    def overtaken(_):
+        store.transition(incident_id, State.AWAITING_VERIFICATION, "w2", "분석 완료", result={"cause": "x"})
+        raise RuntimeError("늦게 실패")
+
+    Worker(store, "w1", overtaken).run_once(block_ms=10)
+    got = store.get(incident_id)
+    assert got["state"] == "awaiting_verification"
+    assert not any(h["from"] == h["to"] for h in got["history"])   # 상태가 그대로인 메모 줄이 없다
+
+
+def test_transition_without_result_keeps_the_existing_result(r):
+    # RESULT_OVERWRITE: 승인 단계 전이(결과 없음)가 분석 결과를 null로 덮어쓰지 않는다
+    store = IncidentStore(r)
+    incident_id, _ = store.create(dict(ALERT))
+    Worker(store, "w1", lambda inc: {"cause": "fx.py"}).run_once(block_ms=10)
+    store.transition(incident_id, State.AWAITING_APPROVAL, "kim")
+    assert store.get(incident_id)["result"] == {"cause": "fx.py"}

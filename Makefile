@@ -94,6 +94,11 @@ mutation-guards:   ## 방어 코드(작업 공간·Agent 그래프·장애 큐·
 	uv run python -m secure_fin_agent.eval.mutation_guards collect --fresh
 	uv run python -m secure_fin_agent.eval.mutation_guards report
 
+mutation-rerun:   ## [서버] 생존 변형 일부만 다시 돌림 (LIST=이름 목록 파일). 빈 목록이면 mutmut이 전체를 돌리므로 거부 (Day 23)
+	@test -s "$(LIST)" || { echo "LIST 파일이 없거나 비어 있음: 빈 목록으로 mutmut run을 부르면 변형 전체(수 시간)를 돌린다"; exit 1; }
+	@n=$$(cat "$(LIST)" | wc -w); test $$n -gt 0 || { echo "LIST에 변형 이름이 없음"; exit 1; }; echo "변형 $$n개 다시 돌림"
+	nice -n 19 .venv/bin/mutmut run --max-children 4 $$(cat "$(LIST)")
+
 collect:          ## [수집망] 법령·FRED 수집 → data/raw/
 	uv run python -m secure_fin_agent.collect all
 

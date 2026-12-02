@@ -153,9 +153,9 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 - **전체 점수는 77.1%로 2차(77.1%)와 소수 첫째 자리까지 같지만, 3주차에 새로 쓴 코드의 테스트가 약했다.** 새로 판정한 변형의 대부분이 공백이다.
   가장 큰 묶음은 새 단계 기록(`STEP_RECORD_NEW`: 재현 테스트 다시 쓰기 단계와 반복 감지 적용 단계의 기록)과
   재현 테스트 다시 쓰기(`repro_revision`, Day 16, 기본 꺼짐)의 오류 경로(`REVISE_ERROR_PATH`)다.
-  다시 쓰기는 기본으로 꺼져 있어 Agent 재측정(v3)에서는 실행되지 않았다. 켜기 전에 오류 경로 테스트가 필요하다.
+  다시 쓰기는 기본으로 꺼져 있어 Agent 재측정(v3)에서는 실행되지 않았다. 오류 경로 테스트는 Day 23에 추가했다 (아래 절).
 - find 허용(Day 16, 기본 켜짐)의 세부(들여쓰기 옮기기 `REINDENT`, 주석 되돌리기 `COMMENT_RESTORE`, 두 곳 일치 경계 `FIND_AMBIGUOUS` 등)도 공백이 남았다.
-  `FIND_AMBIGUOUS`(`count > 1` → `> 2`)는 두 번 나오는 find를 한 곳에 적용할 수 있게 하는 변형이라 안전과 관련된 공백이다.
+  `FIND_AMBIGUOUS`(`count > 1` → `> 2`)는 두 번 나오는 find를 한 곳에 적용할 수 있게 하는 변형이라 안전과 관련된 공백이다 (Day 23에 이 변형을 잡는 테스트를 추가했다).
 - 워커(Day 17)는 실패 메모의 상태 조건(`NOTE_ONLY_IN`)과 재시도 대상 필터(`RETRY_PENDING_FILTER`)가 공백이다. 실제 Redis 경합 조건은 단위 테스트에서 재현하지 않았다.
 - 새 판정은 독립 에이전트가 소스와 diff를 읽고 정했다. 판정 에이전트가 확신이 낮다고 표시한 것 중 `TOUCH_MIN_IDLE`(1ms 창)은 동등으로 단정하지 못해 공백으로 옮겼다.
   전제에 기대는 동등 판정은 전제를 이유 코드 설명에 적었다 (예: `TB_SECTION`은 "알림 예외로 실패한 pytest 구간에는 항상 `E` 줄이 있다"는 전제).
@@ -184,14 +184,45 @@ Day 3 보고서는 남은 32개를 "약 15개 동등, 약 6개 경계 숫자, �
 | 실행 기록 | 55 |
 | 사람이 분류 | 412 |
 
+전체 실행 뒤 테스트를 추가하고 생존 변형 57개를 골라 다시 돌림: 잡힘 57, 여전히 생존 0 (목록: guards-day18.json `followup`). 위 표는 추가 전 값이다.
+
 생존 변형마다의 판정 (eval/mutation/verdicts-day18.yaml, 711개)
 
 | 판정 | 개수 | 그중 테스트 추가 후 잡힘 | 이유 코드 (개수, 괄호는 추가 후 잡힘) |
 |---|---|---|---|
 | 동등 | 269 | 0 | `STATE_KEY_DEFAULT` 50, `ENC_UPPER` 21, `LIB_DEFAULT` 18, `COUNT_DEFAULT` 15, `SEVERITY_VALIDATED` 15, `ENSURE_STORAGE` 14, `FINGERPRINT_STABLE` 14, `ENSURE_NONE` 12, `ENV_LAYOUT` 12, `RECURSION_SLACK` 10, `DEAD_INIT` 8, `EDIT_DEFAULT` 8, `UNUSED_VALUE` 8, `GUARD_NONE_INPUT` 6, `TEST_SEAM` 6, `LINENO_ALWAYS` 5, `READ_FILTER` 5, `TB_SECTION` 5, `CHECK_FALSE` 4, `COPY_IGNORE` 4, `SPLIT_EQ` 4, `TMP_NAME` 4, `GIT_DASHDASH` 3, `JSON_INDENT` 3, `KEY_ENCODING` 3, `REVISE_FAILURE_LOG` 3, `TAIL_ON_PASSED` 3, `XCLAIM_JUSTID` 3, `REPRO_VALID_ALREADY_FALSE` 2, `ACTORS_FIRST` 1 |
-| 남긴 공백 | 319 | 0 | `STEP_RECORD_NEW` 59, `ENC_LOCALE` 30, `OUTPUT_KEY` 24, `REVISE_ERROR_PATH` 23, `HINT` 17, `HISTORY_RECORD` 14, `REINDENT` 14, `CHECK_TRUE` 12, `PROMPT_CONTENT` 12, `NORMALIZED_RECORD` 10, `FEEDBACK_TAIL` 9, `CONFIG_CHECK_BOUNDARY` 7, `SEARCH_IN_PROMPT` 7, `COMMENT_RESTORE` 6, `OUTPUT_LIMIT` 5, `REMOVE_COMMENTS` 5, `REPRO_CLASS_TEST` 5, `ENSURE_PROMPT` 4, `RETRY_PENDING_FILTER` 4, `REVISE_STATE` 4, `EDIT_REPLACE_DEFAULT` 3, `FIND_KEY_GUARD` 3, `LOOKUP_COUNT` 3, `PROPOSAL_ROOT_CAUSE` 3, `REPRO_ERROR_LINE` 3, `XADD_EXACT` 3, `ALIAS_SPLIT` 2, `ENSURE_RESULT` 2, `FIND_LEADING_BLANK` 2, `GRADE_DETAIL` 2, `NOTE_ONLY_IN` 2, `REPRO_EMPTY_FEEDBACK` 2, `STALE_TEST_RESULT` 2, `TB_CHAINED` 2, `TRAILING_NEWLINE` 2, `WORKER_TIMING_DEFAULT` 2, `CLEANUP` 1, `FIND_AMBIGUOUS` 1, `LOG_TAIL` 1, `PYTEST_ARGS` 1, `RECURSION_SHORT` 1, `RESULT_OVERWRITE` 1, `SCHEMA_ARG` 1, `TIMEZONE` 1, `TOUCH_MIN_IDLE` 1, `VERIFY_ALL` 1 |
+| 남긴 공백 | 319 | 57 | `STEP_RECORD_NEW` 59, `ENC_LOCALE` 30, `OUTPUT_KEY` 24, `REVISE_ERROR_PATH` 23 (23), `HINT` 17, `HISTORY_RECORD` 14, `REINDENT` 14 (14), `CHECK_TRUE` 12, `PROMPT_CONTENT` 12, `NORMALIZED_RECORD` 10, `FEEDBACK_TAIL` 9, `CONFIG_CHECK_BOUNDARY` 7, `SEARCH_IN_PROMPT` 7, `COMMENT_RESTORE` 6, `OUTPUT_LIMIT` 5, `REMOVE_COMMENTS` 5, `REPRO_CLASS_TEST` 5, `ENSURE_PROMPT` 4, `RETRY_PENDING_FILTER` 4, `REVISE_STATE` 4 (4), `EDIT_REPLACE_DEFAULT` 3 (3), `FIND_KEY_GUARD` 3 (3), `LOOKUP_COUNT` 3, `PROPOSAL_ROOT_CAUSE` 3, `REPRO_ERROR_LINE` 3, `XADD_EXACT` 3, `ALIAS_SPLIT` 2, `ENSURE_RESULT` 2, `FIND_LEADING_BLANK` 2 (2), `GRADE_DETAIL` 2, `NOTE_ONLY_IN` 2 (2), `REPRO_EMPTY_FEEDBACK` 2, `STALE_TEST_RESULT` 2 (2), `TB_CHAINED` 2, `TRAILING_NEWLINE` 2 (2), `WORKER_TIMING_DEFAULT` 2, `CLEANUP` 1, `FIND_AMBIGUOUS` 1 (1), `LOG_TAIL` 1, `PYTEST_ARGS` 1, `RECURSION_SHORT` 1, `RESULT_OVERWRITE` 1 (1), `SCHEMA_ARG` 1, `TIMEZONE` 1, `TOUCH_MIN_IDLE` 1, `VERIFY_ALL` 1 |
 | 일부러 검사 안 함 (문구) | 123 | 0 | `MSG` 64, `PROMPT_TEXT` 22, `ERROR_DETAIL_TEXT` 16, `STOP_REASON_TEXT` 7, `CLI_OUTPUT` 6, `GIT_IDENTITY` 4, `SUMMARY_DUP` 3, `NOTE_TEXT` 1 |
 <!-- guards-day18:end -->
+
+### Day 23: 3차의 남긴 공백 중 이유 코드 11개에 테스트 추가 (서버에서 해당 변형만 다시 돌림)
+
+3차 판정의 '남긴 공백' 중 다음 세 가지에 해당하는 이유 코드 11개를 골랐다. 안전과 관련된 공백 전부가 아니다 (아래 '고르지 않은 것').
+- 수정안이 엉뚱한 곳·엉뚱한 내용으로 적용되는 것: `FIND_AMBIGUOUS`, `FIND_KEY_GUARD`, `FIND_LEADING_BLANK`, `REINDENT`, `TRAILING_NEWLINE`, `EDIT_REPLACE_DEFAULT`
+- 승인자에게 틀린 정보가 보이는 것: `STALE_TEST_RESULT`, `RESULT_OVERWRITE`
+- 감사 이력이 오염되거나 실패가 실패로 끝나지 않는 것: `NOTE_ONLY_IN`, `REVISE_ERROR_PATH`, `REVISE_STATE`
+
+<!-- day23-codes:begin -->`EDIT_REPLACE_DEFAULT`, `FIND_AMBIGUOUS`, `FIND_KEY_GUARD`, `FIND_LEADING_BLANK`, `NOTE_ONLY_IN`, `REINDENT`, `RESULT_OVERWRITE`, `REVISE_ERROR_PATH`, `REVISE_STATE`, `STALE_TEST_RESULT`, `TRAILING_NEWLINE`<!-- day23-codes:end -->
+
+테스트는 주제가 같은 기존 파일(`test_find_tolerance.py`, `test_orchestrator.py`, `test_agent_graph.py`, `test_repro_revision.py`)에 넣었다.
+뮤테이션 테스트 묶음(`pyproject [tool.mutmut] tests_dir`)에 들어 있는 파일이라야 `followup`이 기록을 받기 때문이다.
+테스트를 쓴 뒤 서버의 3차 변형 폴더에서 이 코드에 해당하는 생존 변형만 다시 돌렸다 (목록: `eval/mutation/rerun-day23.txt`).
+
+<!-- day23:begin -->다시 돌린 생존 변형 57개 (이유 코드 11개): 1회차 잡힘 51, 1회차에 살아남은 6개에 테스트를 더한 2회차 뒤 잡힘 57, 여전히 생존 0<!-- day23:end -->
+
+- 1회차의 변형별 결과는 `eval/mutation/rerun-day23-round1-result.txt`다 (서버 mutmut 출력에서 결과 줄만 뽑음. 원본 로그는 서버 홈 경로가 있어 커밋하지 않았다).
+  `followup`에는 2회차 뒤 상태와 2회차 테스트의 해시만 남는다. 1회차에 잡힌 51개는 1회차 테스트로 잡은 것이고, 2회차에는 테스트를 더하기만 했다.
+- 1회차에 살아남은 6개(`eval/mutation/rerun-day23-round2.txt`)는 들여쓰기 옮기기의 공백뿐인 줄 처리·탭과 스페이스가 섞인 경우의 거부(`REINDENT` 4개)와,
+  다시 쓴 재현 테스트를 상태에 쓰는 키 이름(`REVISE_STATE` 2개)이었다. 처음 쓴 테스트는 같은 코드 안에서도 대표 경우만 다뤘다.
+  다시 쓴 재현 테스트가 다음 수정안 프롬프트에 들어가는지 확인하는 테스트와 들여쓰기 경계 테스트를 더한 뒤 6개만 다시 돌렸다.
+- 서버 실행 전에 Mac에서 판정표 설명대로 소스를 고친 변형을 손으로 넣어, 기존 테스트에서는 살아남고 새 테스트에서는 잡히는지 확인했다 (확인용 스크립트·출력은 커밋하지 않았다. 위 숫자의 근거는 서버 mutmut 결과뿐이다).
+- 위 판정 표의 '그중 테스트 추가 후 잡힘'이 이 재실행 결과다. 표의 생존·점수는 여전히 테스트 추가 전 값이다.
+- 고르지 않은 것: 안전과 관련된 공백 중 `COMMENT_RESTORE`(주석 되돌리기가 주석 없는 줄에 파일 주석을 붙임), `RETRY_PENDING_FILTER`(죽은 다른 워커의 메시지를 회수 대기 전에 가져옴),
+  `CONFIG_CHECK_BOUNDARY`(워커 설정 검사의 경계), `TOUCH_MIN_IDLE`(1ms 창)은 이번에 다루지 않았다.
+  남은 공백 262개(`STEP_RECORD_NEW`, `ENC_LOCALE`, `OUTPUT_KEY` 포함)가 그대로 남아 있다.
+- 새 장애 큐 테스트 2개는 fakeredis와 실제 Redis(`SFA_TEST_REDIS_URL`) 두 경우로 돌게 되어 있고, 이번에는 fakeredis로만 실행했다.
+- 재실행 중 실수: 목록 파일 복사가 실패한 것을 확인하지 않고 `mutmut run $(cat 목록)`을 실행해, 빈 인자로 변형 전체 실행이 시작됐다.
+  변형 생성 단계에서 멈추고, `mutmut results`의 잡힘·생존 수가 1회차 직후 값(잡힘 2848 = 2797 + 51, 생존 660)과 같은 것을 확인했다 (화면 출력만 보고 기록 파일은 남기지 않았다). 빈 목록을 거부하는 `make mutation-rerun LIST=...`를 만들었다.
 
 ### 읽는 법
 

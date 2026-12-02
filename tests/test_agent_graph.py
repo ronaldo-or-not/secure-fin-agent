@@ -491,3 +491,15 @@ def test_test_timeout_is_fed_back_as_failure_log(ws):
     assert (tests[0]["status"], tests[0]["summary"]) == ("timeout", None)
     second = [m for n, m in llm.calls if n == "propose"][1][1]["content"]
     assert "실패 내용:\n\n실패: []\n\n" in second            # 요약·실패 목록·출력 꼬리가 없을 때의 실패 로그
+
+
+# ── Day 23: 뮤테이션 3차(Day 18)에서 남긴 공백 중 안전 관련 (판정표 eval/mutation/verdicts-day18.yaml의 사유 코드) ──
+
+def test_apply_failure_clears_the_previous_attempts_test_result(ws):
+    # STALE_TEST_RESULT: 1차 수정안은 적용·테스트 실패, 2차 수정안은 적용 실패로 끝난다.
+    # 앞 시도의 테스트 결과가 남으면 승인자가 마지막 수정안의 결과로 오해한다
+    llm = ScriptedLLM({"analyze": [ANALYSIS], "repro": [GOOD_REPRO], "propose": [WRONG, NOT_FOUND]})
+    out = run_agent(SYMPTOM, llm, tools(ws), max_attempts=2)
+    assert out["status"] == "failed" and out["attempts"] == 2
+    assert [s["node"] for s in out["steps"]].count("test") == 1                # 1차 수정안은 테스트까지 갔다
+    assert out["test_result"] is None

@@ -197,3 +197,78 @@ def test_policy_groups_aliased_paths_as_one_file():
     e2 = {"file": "fin_service/./a.py", "find": "check(x)\n    check(x)", "replace": "pass\n    pass  # check(x) check(x)"}
     d = check_edits([e1, e2], lambda rel: src)
     assert not d.allowed and d.rule == "guard_removed"
+
+
+# ── Day 23: 뮤테이션 3차(Day 18)에서 남긴 공백 중 안전 관련 (판정표 eval/mutation/verdicts-day18.yaml의 사유 코드) ──
+
+def test_find_that_appears_twice_is_rejected_even_if_only_one_is_a_whole_line():
+    # FIND_AMBIGUOUS: 한 곳은 줄 전체, 다른 곳은 다른 줄의 일부. 두 번 나오면 정규화 경로로 넘기지 않고 거부한다
+    src = "x = 1\ny = x = 1\n"
+    with pytest.raises(LookupError) as e:
+        resolve_edit(src, "x = 1", "x = 2")
+    assert e.value.args == (2,)
+
+
+def test_find_whose_later_line_is_shallower_than_the_first_is_rejected_cleanly():
+    # FIND_KEY_GUARD: 첫 줄보다 얕은 줄이 있으면 키를 만들 수 없다 → TypeError가 아니라 LookupError
+    with pytest.raises(LookupError):
+        resolve_edit("def f():\n    a = 1\nb = 2\n", "    a = 1  # z\nb = 2", "    a = 3\nb = 2")
+
+
+def test_find_starting_with_a_comment_line_is_not_anchored_to_any_comment():
+    # FIND_KEY_GUARD: 첫 줄이 주석만 있는 줄이면 위치를 코드로 정할 수 없다. 다른 주석 줄에 맞춰 적용하지 않는다
+    with pytest.raises(LookupError):
+        resolve_edit("# 원래 주석\nx = 1\n", "# 다른 주석\nx = 1", "x = 2")
+
+
+def test_leading_blank_lines_in_find_are_dropped_from_the_front():
+    # FIND_LEADING_BLANK: 앞쪽 빈 줄만 뗀다. 뒤에서 떼면 코드 줄이 사라지거나 IndexError가 난다
+    new, fuzzy = resolve_edit("a = 1\nb = 2  # c\n", "\n\nb = 2  # d", "b = 3  # d")
+    assert fuzzy and new == "a = 1\nb = 3  # c\n"
+
+
+def test_deeper_find_moves_replace_lines_left_and_keeps_blank_lines():
+    # REINDENT: find가 실제보다 깊게 들여썼을 때(cut 분기)와 replace에 빈 줄이 섞인 경우
+    new, fuzzy = resolve_edit("def f():\n    a = 1  # c\n", "        a = 1  # d", "        a = 2\n\n        b = 3")
+    assert fuzzy and new == "def f():\n    a = 2\n\n    b = 3\n"
+
+
+@pytest.mark.parametrize("replace,expected", [
+    ("a = 9\n", "a = 9\nb = 2\n"),   # 끝 줄바꿈 하나는 뺀다 (빈 줄이 하나 더 생기지 않음)
+    ("", "\nb = 2\n"),               # 빈 replace는 줄 내용만 지운다 (줄을 통째로 없애지 않음)
+])
+def test_trailing_newline_of_replace_on_the_normalized_path(replace, expected):
+    # TRAILING_NEWLINE
+    assert resolve_edit("a = 1  # c\nb = 2\n", "a = 1  # d", replace) == (expected, True)
+
+
+def test_edit_without_replace_deletes_the_found_text(tmp_path):
+    # EDIT_REPLACE_DEFAULT: replace가 없으면 삭제다. 'None' 같은 글자를 코드에 써 넣지 않는다
+    root = prepare_pilot(tmp_path / "ws")
+    target = root / "fin_service" / "logging_utils.py"
+    before = target.read_text(encoding="utf-8")
+    line = next(ln for ln in before.splitlines() if ln.startswith("ACCOUNT_DIGITS"))
+    wt.apply_patch(Workspace(root), [{"file": "fin_service/logging_utils.py", "find": line}])
+    assert target.read_text(encoding="utf-8") == before.replace(line, "")
+
+
+def test_shallower_find_keeps_blank_lines_of_replace_empty():
+    # REINDENT: 들여쓰기를 더하는 분기에서 빈 줄에는 공백을 붙이지 않는다
+    new, fuzzy = resolve_edit("def f():\n    a = 1  # c\n", "a = 1  # d", "a = 2\n\nb = 3")
+    assert fuzzy and new == "def f():\n    a = 2\n\n    b = 3\n"
+
+
+def test_deeper_find_keeps_whitespace_only_lines_of_replace_as_they_are():
+    # REINDENT: 들여쓰기를 줄이는 분기에서 공백뿐인 줄은 자르지 않는다
+    new, _ = resolve_edit("def f():\n    a = 1  # c\n", "        a = 1  # d", "        a = 2\n        \n        b = 3")
+    assert new == "def f():\n    a = 2\n        \n    b = 3\n"
+
+
+@pytest.mark.parametrize("src,find,replace", [
+    ("def f():\n\ta = 1  # c\n", "    a = 1  # d", "    a = 2"),             # 탭 파일에 스페이스 find: 옮길 수 없음
+    ("def f():\n    a = 1  # c\n", "        a = 1  # d", "        a = 2\n  b = 3"),  # 줄일 들여쓰기보다 얕은 replace 줄
+])
+def test_reindent_that_cannot_be_done_is_rejected(src, find, replace):
+    # REINDENT: 들여쓰기 문자가 다르거나 옮길 수 없으면 거부한다 (엉뚱한 들여쓰기로 적용하지 않음)
+    with pytest.raises(LookupError):
+        resolve_edit(src, find, replace)

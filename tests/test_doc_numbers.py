@@ -629,3 +629,36 @@ def test_day18_mutation_summary_in_docs():
         doc = (PROJECT_ROOT / name).read_text(encoding="utf-8")
         assert head in doc and tail in doc, name
     assert f"뮤테이션 재측정({score(g)}, 2차 {score(old)})" in (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_day23_followup_matches_lists_and_doc():
+    # Day 23: 안전 관련 공백 11개 코드의 생존 변형만 다시 돌린 결과. 문서 문장은 목록 파일과 결과 파일에서 나와야 한다
+    import re
+
+    import yaml
+    g = GUARD_RUNS["linux-day18"]
+    fu = g["followup"]
+    v = yaml.safe_load(mg.VERDICT_FILES["linux-day18"].read_text(encoding="utf-8"))
+    round1 = (PROJECT_ROOT / "eval" / "mutation" / "rerun-day23.txt").read_text(encoding="utf-8").split()
+    round2 = (PROJECT_ROOT / "eval" / "mutation" / "rerun-day23-round2.txt").read_text(encoding="utf-8").split()
+    assert sorted(fu["rerun_killed"] + fu["rerun_survived"]) == sorted(round1)
+    assert set(round2) <= set(round1) and len(set(round2)) == len(round2)
+    codes = {v["mutants"][n] for n in round1}
+    assert all(v["reasons"][c]["verdict"] == "gap" for c in codes)
+    # 목록 = 이 코드들에 해당하는 생존 변형 전부 (일부만 골라 돌리지 않음)
+    assert sorted(round1) == sorted(n for n in g["survivors"] if v["mutants"][n] in codes)
+    # 1회차 변형별 결과 (서버 mutmut 출력에서 뽑은 파일): 57개 전부, 생존 = 2회차 목록
+    res = [ln.split() for ln in (PROJECT_ROOT / "eval" / "mutation" / "rerun-day23-round1-result.txt")
+           .read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert sorted(n for _, n in res) == sorted(round1) and {s for s, _ in res} <= {"killed", "survived"}
+    assert sorted(n for s, n in res if s == "survived") == sorted(round2)
+    killed1 = sum(s == "killed" for s, _ in res)
+    want = (f"다시 돌린 생존 변형 {len(round1)}개 (이유 코드 {len(codes)}개): 1회차 잡힘 {killed1}, "
+            f"1회차에 살아남은 {len(round2)}개에 테스트를 더한 2회차 뒤 잡힘 {len(fu['rerun_killed'])}, "
+            f"여전히 생존 {len(fu['rerun_survived'])}")
+    doc = mg.DOC.read_text(encoding="utf-8")
+    listed = re.search(r"<!-- day23-codes:begin -->(.*?)<!-- day23-codes:end -->", doc).group(1)
+    assert set(re.findall(r"`([A-Z_]+)`", listed)) == codes            # 문서의 코드 목록 = 다시 돌린 변형의 코드
+    assert re.search(r"<!-- day23:begin -->(.*?)<!-- day23:end -->", doc).group(1) == want
+    gaps = sum(v["reasons"][v["mutants"][n]]["verdict"] == "gap" for n in g["survivors"])
+    assert f"남은 공백 {gaps - len(fu['rerun_killed'])}개" in doc
