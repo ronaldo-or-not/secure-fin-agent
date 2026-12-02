@@ -5,7 +5,8 @@
     python3 scripts/e2e_demo.py run    --deployed ~/sfa-e2e/deployed --attempts 3
 
 사람의 클릭 두 번은 이 스크립트가 아래 규칙으로 대신 누른다 (사람 계정 두 개로 Mattermost 버튼 API를 부름). 실제 사람의 판단이 아니고,
-직무 분리도 계정 단위다. 배포 담당은 배포 토큰 값을 모르지만 접수 API 컨테이너에 docker exec할 수 있어 사실상 토큰을 쓸 수 있다 (프로세스 단위 분리).
+직무 분리도 계정 단위다. Day 14~23의 배포 담당은 접수 API 컨테이너에 docker exec로 반영을 요청했다 (docker 그룹 = 호스트 root).
+Day 24: 배포 담당은 docker 없이 배포 토큰 하나로 반영을 요청하고, --isolated면 bwrap 안에서 돈다 (scripts/run_deployer_isolated.sh).
 
 자동으로 도는 것 (이 스크립트가 띄우기만 하는 별도 프로세스)
 - 실행기(runner, 계속 실행): 큐 → Agent(작업 공간 = 배포 저장소 HEAD 복제) → 결과 알림
@@ -128,7 +129,7 @@ def setup(deployed: Path) -> None:
 
 
 def run_attempts(deployed: Path, attempts: int, isolated: bool = False, day: str = "day14") -> None:
-    from secure_fin_agent.e2e.deployer import api, head
+    from secure_fin_agent.e2e.deployer import head
     from secure_fin_agent.e2e.scenario import DEMO
     e, s = pd.env(), pd.store()
     out_dir = pd.OUT
@@ -136,8 +137,12 @@ def run_attempts(deployed: Path, attempts: int, isolated: bool = False, day: str
     logs = {n: (out_dir / f"{n}.log").open("a") for n in ("runner", "deployer")}
     record_path = out_dir / "deployer.jsonl"
     py = [str(ROOT / ".venv" / "bin" / "python"), "-m"]
-    deployer = subprocess.Popen([*py, "secure_fin_agent.e2e.deployer", "--deployed", str(deployed), "--record", str(record_path),
-                                 "--port", str(PORT)], cwd=ROOT, stdout=logs["deployer"], stderr=subprocess.STDOUT)
+    deployer_args = ["--deployed", str(deployed), "--record", str(record_path), "--port", str(PORT)]
+    # Day 24: --isolated면 배포 담당도 bwrap 안에서 (배포 담당용 키 3개만, docker 소켓·홈 가림, 스테이징 테스트는 대리).
+    # 격리하지 않을 때도 docker는 쓰지 않는다: 접수 API 주소는 이 스크립트(운영자)가 찾아 넘긴다
+    deployer_cmd = (["bash", str(ROOT / "scripts" / "run_deployer_isolated.sh"), *deployer_args] if isolated
+                    else [*py, "secure_fin_agent.e2e.deployer", *deployer_args, "--api-url", api_url()])
+    deployer = subprocess.Popen(deployer_cmd, cwd=ROOT, stdout=logs["deployer"], stderr=subprocess.STDOUT)
     runner_args = ["--name", "worker-e2e", "--deployed", str(deployed)]
     # Day 19: --isolated면 실행기를 bwrap 안에서 (scripts/run_runner_isolated.sh: 실행기용 키만, docker 소켓·홈 가림, 테스트는 대리)
     runner_cmd = (["bash", str(ROOT / "scripts" / "run_runner_isolated.sh"), *runner_args] if isolated
@@ -186,7 +191,7 @@ def run_attempts(deployed: Path, attempts: int, isolated: bool = False, day: str
             inc = s.get(iid)
             row["final_state"] = inc["state"]
             row["history"] = [{k: h.get(k) for k in ("from", "to", "actor", "note")} for h in inc["history"]]
-            row["audit"] = api("GET", f"/incidents/{iid}/audit")["body"]
+            row["audit"] = pd.api_call("GET", f"/incidents/{iid}/audit")["body"]   # 운영자 경로 (이 스크립트는 격리 밖)
             row["deployed_head_after"] = head(deployed)
             rows.append(row)
             print(json.dumps({k: row.get(k) for k in ("attempt", "incident_id", "outcome", "agent_done_s", "deployed_s",
@@ -202,8 +207,18 @@ def run_attempts(deployed: Path, attempts: int, isolated: bool = False, day: str
             except subprocess.TimeoutExpired:
                 p.kill()
     record = {"kind": "e2e", "attempts_planned": attempts, "rows": rows, "clicks_by": "시연 스크립트 (고정 규칙 v2, 사람 판단 아님)",
-              "deployed": sum(r.get("outcome") == "반영" for r in rows), "tried": len(rows), "runner_isolated": isolated}
+              "deployed": sum(r.get("outcome") == "반영" for r in rows), "tried": len(rows), "runner_isolated": isolated,
+              "deployer_isolated": isolated}
     print("기록:", pd.save("e2e", record, day=day).relative_to(ROOT))
+
+
+def api_url() -> str:
+    """접수 API 컨테이너 주소 (운영자 쪽에서 조회). 배포 담당은 docker를 쓰지 않으므로 이 값을 받아서 쓴다."""
+    ips = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", "sfa-pipeline-api-1"],
+                         capture_output=True, text=True, check=True).stdout.split()
+    if len(ips) != 1:
+        raise SystemExit(f"접수 API 컨테이너 IP가 하나가 아님: {len(ips)}개")
+    return f"http://{ips[0]}:8000"
 
 
 def _up() -> bool:
@@ -228,7 +243,7 @@ def main() -> None:
         sp.add_argument("--deployed", type=Path, required=True)
         if name == "run":
             sp.add_argument("--attempts", type=int, default=3)
-            sp.add_argument("--isolated", action="store_true", help="실행기를 bwrap 안에서 (Day 19)")
+            sp.add_argument("--isolated", action="store_true", help="실행기(Day 19)와 배포 담당(Day 24)을 bwrap 안에서")
             sp.add_argument("--day", default="day14", help="기록 폴더 (data/pipeline/<day>)")
     args = p.parse_args()
     if args.cmd == "setup":

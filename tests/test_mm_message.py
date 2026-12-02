@@ -105,7 +105,8 @@ def test_callback_needs_no_api_token_but_other_routes_still_do(setup):
     for other in (f"/incidents/{iid}/mattermost/x", f"/incidents/{iid}", "/incidents/x/mattermost", f"/incidents/{iid}/deploy",
                   f"//incidents/{iid}/mattermost", f"/incidents/{iid}/mattermost/"):
         assert not MM_CALLBACK_PATH.fullmatch(other), other
-    assert api.post(f"/incidents/{iid}/deploy", json={"actor": "x"}).status_code == 401
+    # Day 24: 반영 경로는 API 토큰 대신 배포 토큰을 본다 (없으면 403, test_guardrails.py)
+    assert api.post(f"/incidents/{iid}/deploy", json={"actor": "x"}).status_code in (403, 503)   # 이 앱은 반영 꺼짐(503)
     assert api.post(f"/incidents/{iid}/action", json={}, headers={"Authorization": f"Bearer {TOKEN}"}).status_code in (404, 405)
 
 

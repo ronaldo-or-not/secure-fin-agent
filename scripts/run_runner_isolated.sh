@@ -17,6 +17,9 @@ U="$(id -u)"
 BASE="/tmp/sfa-ws-$U"            # 작업 공간 기준 (실행기 TMPDIR, 대리가 이 아래만 받음)
 SOCKDIR="/tmp/sfa-broker-$U"     # 대리 소켓 (0700)
 ENVDIR="/tmp/sfa-runner-env-$U"  # 실행기용 비밀값 파일 (0700/0600)
+# Day 24 검토: 테스트 실행 대리의 bwrap은 홈을 가려 .env.pipeline을 숨긴다. 프로젝트가 홈 밖이면 대리를 거쳐 읽힌다 → 시작하지 않는다
+# 실제 경로로 비교한다 (재검토: ~/proj가 홈 밖을 가리키는 링크면 논리 경로 비교는 통과하지만 대리 안에서는 실제 경로가 보인다)
+case "$(cd "$ROOT" && pwd -P)/" in "$(cd "$HOME" && pwd -P)"/*) ;; *) echo "프로젝트가 홈 아래에 있어야 함 (대리 샌드박스가 홈을 가려 .env.pipeline을 숨긴다)" >&2; exit 1 ;; esac
 mkdir -p -m 700 "$BASE" "$SOCKDIR" "$ENVDIR"
 chmod 700 "$BASE" "$SOCKDIR" "$ENVDIR"
 umask 077
@@ -31,7 +34,8 @@ rm -f "$SOCKDIR/broker.sock"
 (cd "$ROOT" && exec env -i PATH=/usr/bin:/bin HOME="$HOME" LANG=C.UTF-8 PYTHONPATH="$ROOT/src" \
   "$PY" -m secure_fin_agent.mcp_server.sandbox_broker --socket "$SOCKDIR/broker.sock" --base "$BASE") &
 BROKER=$!
-trap 'kill "$BROKER" 2>/dev/null; rm -f "$ENVF" "$SOCKDIR/broker.sock"' EXIT
+# || true: 대리가 먼저 끝나 있으면 kill이 실패하고 set -e 아래에서 트랩이 중간에 끝나 키 파일이 남는다 (Day 24 배포 담당 래퍼에서 발견)
+trap 'kill "$BROKER" 2>/dev/null || true; rm -f "$ENVF" "$SOCKDIR/broker.sock"' EXIT
 for _ in $(seq 300); do [ -S "$SOCKDIR/broker.sock" ] && break; kill -0 "$BROKER" 2>/dev/null || break; sleep 0.1; done
 [ -S "$SOCKDIR/broker.sock" ] && kill -0 "$BROKER" 2>/dev/null || { echo "테스트 실행 대리가 뜨지 않음" >&2; exit 1; }
 

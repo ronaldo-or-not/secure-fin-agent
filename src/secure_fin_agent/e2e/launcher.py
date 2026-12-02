@@ -46,8 +46,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--port", type=int, default=11550)
     args = p.parse_args(argv)
-    token = next(line.split("=", 1)[1] for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines()
-                 if line.startswith("ALERT_WEBHOOK_TOKEN="))   # 이 키만 읽는다
+    import os
+    # 이 키만 읽는다. Day 24: 격리된 배포 담당 안에서는 .env.pipeline이 가려져 있어 SFA_ENV_FILE(배포 담당용 키 파일)을 읽는다
+    env_file = Path(os.environ.get("SFA_ENV_FILE") or PROJECT_ROOT / ".env.pipeline")
+    token = next(line.split("=", 1)[1] for line in env_file.read_text().splitlines() if line.startswith("ALERT_WEBHOOK_TOKEN="))
     uvicorn.run(build_app(args.root, token), host="127.0.0.1", port=args.port, log_level="warning")
 
 

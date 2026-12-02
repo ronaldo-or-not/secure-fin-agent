@@ -3,7 +3,10 @@
     python -m secure_fin_agent.e2e.deployer --deployed ~/sfa-e2e/deployed --record data/pipeline/day14/deployer.jsonl
 
 시행세칙 제2조의7 제6호(담당자 이외의 자가 운영 적용): Agent·실행기와 다른 프로세스이고 Agent 코드를 import하지 않는다.
-반영 권한(배포 토큰)은 접수 API 컨테이너 안에만 있어서, 반영 요청은 컨테이너 안에서 보낸다 (이 프로세스도 토큰 값을 모른다).
+Day 24: docker를 쓰지 않는다. Day 14~23에는 반영 요청을 접수 API 컨테이너 안에서 보내려고 docker exec를 썼고, 그래서 배포 담당에
+docker 그룹(= 호스트 root) 권한이 필요했다. 지금은 배포 토큰 하나로 접수 API(컨테이너 IP, SFA_API_URL)에 직접 요청한다.
+접수 API는 이 경로만 API 토큰 없이 배포 토큰으로 받는다. 키는 SFA_ENV_FILE(배포 담당용 3개만 담은 파일, scripts/run_deployer_isolated.sh)
+에서 읽는다. 격리 실행은 scripts/run_deployer_isolated.sh (docker 소켓·홈·다른 키 가림, 스테이징 테스트는 테스트 실행 대리).
 
 순서 (deployed는 상태 전이상 끝 상태라, 반영 기록 뒤에는 되돌릴 상태가 없다)
 1. 승인된 결과 확인: 수정안 있음, diff 잘림 없음, 수정안을 만든 배포 커밋 = 지금 배포 커밋
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -30,28 +34,37 @@ from secure_fin_agent.e2e.staging import apply_index, diff_policy, git, stage
 
 GIT = ["git", "-c", "user.name=fin-service-deploy", "-c", "user.email=deploy@fin-service.invalid"]
 CANDIDATES = ("fixed_candidate", "unverified_candidate")
+ID_RE = re.compile(r"[0-9a-f]{12}")
 
-# 접수 API 컨테이너 안에서 실행 (토큰은 컨테이너 환경 변수). 인자: 방법 경로 모드(api|deploy)
-API_IN_CONTAINER = """
-import json, os, sys, urllib.request, urllib.error
-method, path, mode = sys.argv[1:4]
-h = {"Authorization": "Bearer " + os.environ["API_TOKEN"], "Content-Type": "application/json"}
-if mode == "deploy":
-    h["X-Deploy-Token"] = os.environ["DEPLOY_TOKEN"]
-body = json.dumps({"actor": "deployer", "note": sys.argv[4] if len(sys.argv) > 4 else ""}).encode() if method == "POST" else None
-req = urllib.request.Request("http://127.0.0.1:8000" + path, data=body, method=method, headers=h)
-try:
-    with urllib.request.urlopen(req) as r:
-        print(json.dumps({"status": r.status, "body": json.loads(r.read())}))
-except urllib.error.HTTPError as e:
-    print(json.dumps({"status": e.code, "body": json.loads(e.read() or b"null")}))
-"""
+DEPLOYER_KEYS = ("REDIS_DEPLOYER_PASSWORD", "DEPLOY_TOKEN", "ALERT_WEBHOOK_TOKEN")
 
 
-def api(method: str, path: str, mode: str = "api", note: str = "") -> dict:
-    out = subprocess.run(["docker", "exec", "sfa-pipeline-api-1", "python", "-c", API_IN_CONTAINER, method, path, mode, note],
-                         capture_output=True, text=True, check=True).stdout
-    return json.loads(out)
+def read_keys(env_file: Path, wanted: tuple[str, ...] = DEPLOYER_KEYS) -> dict[str, str]:
+    """필요한 키만 읽는다. 없는 키가 있으면 시작하지 않는다 (값은 오류 문구에 넣지 않음)."""
+    env = {k: v for k, v in (line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line) if k in wanted}
+    if missing := [k for k in wanted if not env.get(k)]:
+        raise RuntimeError(f"배포 담당 키 없음: {missing}")
+    return env
+
+
+def request_deploy_http(api_url: str, deploy_token: str, incident_id: str, note: str = "", timeout: float = 30) -> dict:
+    """반영 요청 (Day 24). API 토큰 없이 배포 토큰만. 응답은 {"status", "body"} (Day 14의 docker exec 경로와 같은 모양)."""
+    import urllib.error
+    import urllib.request
+    if not ID_RE.fullmatch(incident_id):
+        raise ValueError("장애 id 형식이 아님")
+    req = urllib.request.Request(f"{api_url.rstrip('/')}/incidents/{incident_id}/deploy", method="POST",
+                                 data=json.dumps({"actor": "deployer", "note": note}).encode(),
+                                 headers={"X-Deploy-Token": deploy_token, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return {"status": r.status, "body": json.loads(r.read())}
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read() or b"null")
+        except ValueError:
+            body = None
+        return {"status": e.code, "body": body}
 
 
 def head(root: Path) -> str:
@@ -234,11 +247,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--record", type=Path, required=True)
     p.add_argument("--port", type=int, default=11550)
     p.add_argument("--once", action="store_true", help="반영 하나(또는 거부 하나)를 처리하면 끝냄")
+    p.add_argument("--api-url", default=os.environ.get("SFA_API_URL", ""),
+                   help="접수 API 주소 (컨테이너 IP:8000). 격리 래퍼가 docker 바깥에서 조회해 넘긴다")
     args = p.parse_args(argv)
-    password = next(line.split("=", 1)[1] for line in (PROJECT_ROOT / ".env.pipeline").read_text().splitlines()
-                    if line.startswith("REDIS_DEPLOYER_PASSWORD="))   # 읽기용 (승인된 장애 찾기). Day 19: 읽기 전용 계정
+    if not args.api_url:
+        raise SystemExit("--api-url(또는 SFA_API_URL) 필요: 배포 담당은 docker로 주소를 찾지 않는다")
+    keys = read_keys(Path(os.environ.get("SFA_ENV_FILE") or PROJECT_ROOT / ".env.pipeline"))
+    # Redis는 읽기용 (승인된 장애 찾기). Day 19: 읽기 전용 계정
     r = redis.Redis(host="127.0.0.1", port=int(os.environ.get("SFA_REDIS_PORT", "11530")), username="deployer",
-                    password=password, decode_responses=True)
+                    password=keys["REDIS_DEPLOYER_PASSWORD"], decode_responses=True)
     store = IncidentStore(r)
     args.record.parent.mkdir(parents=True, exist_ok=True)
     import signal
@@ -261,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
                     outcome = deploy_one(
                         store.get(iid), args.deployed,
                         run_tests=lambda ws: sandbox.run_tests(ws, ["tests"], backend="bwrap"),
-                        request_deploy=lambda i: api("POST", f"/incidents/{i}/deploy", "deploy", "배포 담당 자동 반영"),
+                        request_deploy=lambda i: request_deploy_http(args.api_url, keys["DEPLOY_TOKEN"], i, "배포 담당 자동 반영"),
                         restart=service.restart, smoke=lambda: http_ok(args.port, DEMO["trigger"]))
                 except Exception as e:  # noqa: BLE001 — 하나가 실패해도 배포 담당은 계속 돈다. 실패는 기록으로
                     outcome = Outcome(iid, "error", f"{type(e).__name__}: {str(e)[:300]}")

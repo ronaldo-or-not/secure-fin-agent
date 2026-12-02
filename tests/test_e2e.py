@@ -304,3 +304,82 @@ def test_deployed_workspace_is_only_for_its_service(deployed, tmp_path):
     from secure_fin_agent.orchestrator.agent_processor import NoWorkspace
     with pytest.raises(NoWorkspace):
         deployed_workspace(deployed)({"payload": {"service": "other"}}, tmp_path)
+
+
+# ── Day 24: 배포 담당은 docker를 쓰지 않는다 (배포 토큰 하나로 직접 반영 요청) ──
+
+def test_deployer_runs_no_docker_command():
+    # Day 14~23: 반영 요청을 docker exec로 보냈다 → 배포 담당에 docker 그룹(= 호스트 root)이 필요했다.
+    # Day 24 검토: 따옴표 문자열 검색은 다른 호출 방식을 놓친다 → 코드의 문자열 상수 전체(설명문 제외)와 이름을 본다
+    import ast
+    from pathlib import Path
+    for mod in (dp, __import__("secure_fin_agent.e2e.launcher", fromlist=["x"]),
+                __import__("secure_fin_agent.e2e.staging", fromlist=["x"])):
+        tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body and isinstance(n.body[0], ast.Expr)
+                and isinstance(n.body[0].value, ast.Constant)}
+        consts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+        assert not [c for c in consts if "docker" in c.lower() and ("exec" in c or c.strip().lower().split()[:1] == ["docker"]
+                                                                   or "docker.sock" in c)], mod.__name__
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        assert not names & {"system", "popen", "execv", "execvp", "spawnv"}, mod.__name__
+    assert "API_TOKEN" not in Path(dp.__file__).read_text(encoding="utf-8").replace("DEPLOY_TOKEN", "")
+
+
+def test_request_deploy_sends_only_the_deploy_token(monkeypatch):
+    import io
+    import json
+    import urllib.request
+    seen = {}
+
+    class Resp(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(req, timeout):
+        seen.update(url=req.full_url, method=req.get_method(), headers={k.lower(): v for k, v in req.header_items()},
+                    body=json.loads(req.data))
+        return Resp(b'{"state": "deployed"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    out = dp.request_deploy_http("http://172.20.0.5:8000/", "d" * 40, "abcdef012345", "메모")
+    assert out == {"status": 200, "body": {"state": "deployed"}}
+    assert seen["url"] == "http://172.20.0.5:8000/incidents/abcdef012345/deploy" and seen["method"] == "POST"
+    assert seen["headers"]["x-deploy-token"] == "d" * 40 and "authorization" not in seen["headers"]
+    assert seen["body"] == {"actor": "deployer", "note": "메모"}
+    with pytest.raises(ValueError):
+        dp.request_deploy_http("http://x:8000", "d" * 40, "../../incidents")
+
+
+def test_request_deploy_returns_the_refusal(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+
+    def fake(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 409, "x", {}, io.BytesIO(b'{"detail": "audit"}'))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    assert dp.request_deploy_http("http://x:8000", "d" * 40, "abcdef012345") == {"status": 409, "body": {"detail": "audit"}}
+
+
+def test_deployer_reads_only_its_keys(tmp_path):
+    f = tmp_path / "env"
+    f.write_text("REDIS_DEPLOYER_PASSWORD=p\nDEPLOY_TOKEN=d\nALERT_WEBHOOK_TOKEN=w\nAPI_TOKEN=secret-api\nAUDIT_SECRET=a\n")
+    assert dp.read_keys(f) == {"REDIS_DEPLOYER_PASSWORD": "p", "DEPLOY_TOKEN": "d", "ALERT_WEBHOOK_TOKEN": "w"}
+    f.write_text("REDIS_DEPLOYER_PASSWORD=p\nDEPLOY_TOKEN=\nAPI_TOKEN=secret-api\n")
+    with pytest.raises(RuntimeError) as e:
+        dp.read_keys(f)
+    assert "DEPLOY_TOKEN" in str(e.value) and "secret-api" not in str(e.value) and "p'" not in str(e.value)
+
+
+def test_deployer_needs_an_api_url_instead_of_docker(monkeypatch):
+    monkeypatch.delenv("SFA_API_URL", raising=False)
+    with pytest.raises(SystemExit, match="api-url"):
+        dp.main(["--deployed", "/nonexistent", "--record", "/nonexistent/r.jsonl"])

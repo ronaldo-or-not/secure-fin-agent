@@ -1,5 +1,6 @@
 """2주차 파이프라인 설정 검사: 공용 서버 수칙(localhost 포트, 버전 고정, 서버 폴더 미연결)과 비밀값 보호."""
 import re
+from pathlib import Path
 
 import yaml
 
@@ -196,3 +197,70 @@ def test_runner_holds_no_button_secret_or_bot_token():
     assert "ACTION_SECRET" not in wrapper and "MM_BOT_TOKEN" not in wrapper
     env = COMPOSE["services"]["api"]["environment"]
     assert {"MM_URL", "MM_BOT_TOKEN", "MM_CHANNEL_ID", "SFA_CALLBACK_FROM"} <= set(env)
+
+
+def test_isolated_deployer_gets_only_its_three_keys_and_no_docker():
+    # Day 24: 배포 담당 격리. 래퍼가 붙이는 키 = 배포 담당 코드가 읽는 키, API 토큰·감사 봉인 키·버튼 서명 키·봇 토큰·운영자 Redis 없음
+    from secure_fin_agent.e2e.deployer import DEPLOYER_KEYS
+    wrapper = (PROJECT_ROOT / "scripts" / "run_deployer_isolated.sh").read_text(encoding="utf-8")
+    m = re.search(r"grep -E '\^\(([A-Z_|]+)\)=' \"\$ROOT/\.env\.pipeline\"", wrapper)
+    assert m and set(m.group(1).split("|")) == set(DEPLOYER_KEYS) and len(DEPLOYER_KEYS) == 3
+    assert '-eq 3 ]' in wrapper
+    for secret in ("API_TOKEN", "AUDIT_SECRET", "ACTION_SECRET", "MM_BOT_TOKEN", "REDIS_PASSWORD", "REDIS_RUNNER_PASSWORD",
+                   "REDIS_API_PASSWORD"):
+        assert not re.search(rf"(?<![A-Z_]){secret}(?![A-Z_])", wrapper), secret
+    # 가리는 것: docker 소켓(/run), 홈, 다른 사용자 홈, .env.pipeline 전체. PID 분리, 환경 변수 비움
+    for part in ("--tmpfs /run", '--tmpfs "$HOME"', "--tmpfs /home", '--ro-bind /dev/null "$ROOT/.env.pipeline"',
+                 "--unshare-pid", "--clearenv", '--ro-bind "$ROOT" "$ROOT"'):
+        assert part in wrapper, part
+    # 실행기 래퍼와 경로가 겹치지 않는다 (실행기 래퍼가 끝날 때 자기 소켓을 지운다)
+    runner = (PROJECT_ROOT / "scripts" / "run_runner_isolated.sh").read_text(encoding="utf-8")
+    for var in ("BASE", "SOCKDIR", "ENVDIR"):
+        mine = re.search(rf'^{var}="([^"]+)"', wrapper, re.MULTILINE).group(1)
+        theirs = re.search(rf'^{var}="([^"]+)"', runner, re.MULTILINE).group(1)
+        assert mine != theirs, var
+    # docker는 래퍼(운영자 쪽)에서 주소 조회에만 쓰고, 격리 안의 명령에는 없다
+    inside = wrapper.split("bwrap --ro-bind / /", 1)[1]
+    assert "docker" not in inside
+
+
+def test_e2e_demo_isolates_the_deployer_too():
+    demo = (PROJECT_ROOT / "scripts" / "e2e_demo.py").read_text(encoding="utf-8")
+    assert "run_deployer_isolated.sh" in demo and '"deployer_isolated": isolated' in demo
+
+
+def test_deployer_wrapper_sets_traps_before_the_key_file_and_checks_writable_dirs():
+    # Day 24 검토: 키 파일을 만든 뒤 트랩 전에 끝나면 키 파일이 남았다. --record ~/x면 가린 홈 전체가 쓰기 가능으로 다시 붙었다.
+    wrapper = (PROJECT_ROOT / "scripts" / "run_deployer_isolated.sh").read_text(encoding="utf-8")
+    assert wrapper.index("trap cleanup EXIT") < wrapper.index("> \"$ENVF\"")
+    assert wrapper.index("trap 'exit 143' TERM INT") < wrapper.index("> \"$ENVF\"")
+    assert 'writable_ok "$deployed" ||' in wrapper and 'writable_ok "$recdir" ||' in wrapper
+    assert wrapper.index('writable_ok "$recdir" ||') < wrapper.index("bwrap --ro-bind / /")
+    for name in ("run_deployer_isolated.sh", "run_runner_isolated.sh"):
+        text = (PROJECT_ROOT / "scripts" / name).read_text(encoding="utf-8")
+        # 대리 샌드박스가 홈을 가려 .env.pipeline을 숨기는 전제. 실제 경로로 비교 (재검토: 링크로 홈 밖을 가리키는 경우)
+        assert 'case "$(cd "$ROOT" && pwd -P)/" in "$(cd "$HOME" && pwd -P)"/*) ;;' in text, name
+
+
+def test_deployer_wrapper_refuses_dangerous_writable_dirs(tmp_path):
+    # 래퍼의 경로 검사만 실행한다 (.env.pipeline이 없는 곳에서는 그 다음 단계에서 멈춘다. 키 파일은 남지 않는다)
+    import os
+    import subprocess
+    wrapper = PROJECT_ROOT / "scripts" / "run_deployer_isolated.sh"
+    dep = tmp_path / "dep"
+    dep.mkdir()
+    home = Path(os.path.expanduser("~"))
+
+    def run(*args):
+        return subprocess.run(["bash", str(wrapper), *args], capture_output=True, text=True, timeout=60, check=False)
+
+    for rec in (home / "x.jsonl", home / ".ssh" / "x.jsonl", PROJECT_ROOT / "x.jsonl", Path("/x.jsonl"), PROJECT_ROOT.parent / "x.jsonl"):
+        if not rec.parent.exists():
+            continue
+        out = run("--deployed", str(dep), "--record", str(rec))
+        assert out.returncode != 0 and "--record 폴더를 쓰기 가능으로 붙일 수 없음" in out.stderr, rec
+    for deployed in (home, PROJECT_ROOT / "src", PROJECT_ROOT / "scripts"):
+        out = run("--deployed", str(deployed), "--record", str(tmp_path / "r" / "x.jsonl"))
+        assert out.returncode != 0 and "--deployed 폴더를" in out.stderr, deployed   # 프로젝트 아래는 data/만 (재검토)
+    out = run("--deployed", str(dep), "--record", str(PROJECT_ROOT / "scripts" / "x.jsonl"))
+    assert out.returncode != 0 and "--record 폴더를" in out.stderr

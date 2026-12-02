@@ -115,6 +115,56 @@ def test_deploy_needs_a_separate_deploy_principal(api, r):
     assert res.json()["history"][-1]["actor"] == "deploy:release-mgr"
 
 
+def test_deploy_route_takes_the_deploy_token_alone(api, r):
+    # Day 24: 배포 담당은 API 토큰을 들지 않는다 (docker exec 대신 배포 토큰 하나로 직접 요청) → 반영 경로만 API 토큰 없이 받는다
+    incident_id = approved(api, r)
+    bare = TestClient(api.app)   # Authorization 헤더 없음
+    body = {"actor": "deployer"}
+    assert bare.post(f"/incidents/{incident_id}/deploy", json=body).status_code == 403
+    assert bare.post(f"/incidents/{incident_id}/deploy", json=body, headers={"X-Deploy-Token": "x" * 40}).status_code == 403
+    assert bare.post(f"/incidents/{incident_id}/deploy", json=body, headers={"X-Deploy-Token": TOKEN}).status_code == 403
+    assert IncidentStore(r).state(incident_id) == State.APPROVED
+    # 배포 토큰으로는 다른 경로를 못 쓴다 (조회·접수·비슷한 경로)
+    dt = {"X-Deploy-Token": DEPLOY}
+    assert bare.get(f"/incidents/{incident_id}", headers=dt).status_code == 401
+    assert bare.get(f"/incidents/{incident_id}/audit", headers=dt).status_code == 401
+    assert bare.post("/incidents", json=ALERT, headers=dt).status_code == 401
+    for other in (f"/incidents/{incident_id}/deploy/", f"/incidents/{incident_id}/deploy/x", f"//incidents/{incident_id}/deploy"):
+        # 끝 슬래시는 Starlette가 /deploy로 307 안내만 한다 (따라가면 같은 반영 경로, 같은 배포 토큰 확인)
+        assert bare.post(other, json=body, headers=dt, follow_redirects=False).status_code in (307, 401, 404), other
+    assert bare.get(f"/incidents/{incident_id}/deploy", headers=dt).status_code in (401, 405)
+    assert IncidentStore(r).state(incident_id) == State.APPROVED
+    res = bare.post(f"/incidents/{incident_id}/deploy", json=body, headers=dt)
+    assert res.status_code == 200 and res.json()["state"] == "deployed"
+    assert res.json()["history"][-1]["actor"] == "deploy:deployer"
+
+
+def test_only_post_to_the_exact_deploy_path_skips_the_api_token():
+    # Day 24 검토: 라우터가 인증 전에 404·405를 돌려줘서 경로 테스트로는 면제 조건이 넓어져도 드러나지 않았다 → 판정 함수를 직접 본다
+    from secure_fin_agent.orchestrator.app import deploy_route
+    iid = "abcdef012345"
+    assert deploy_route("POST", f"/incidents/{iid}/deploy")
+    for method in ("GET", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "post"):
+        assert not deploy_route(method, f"/incidents/{iid}/deploy"), method
+    for path in (f"/incidents/{iid}/deploy/", f"/incidents/{iid}/deploy/x", f"//incidents/{iid}/deploy", f"/incidents/{iid}/deployx",
+                 f"/x/incidents/{iid}/deploy", "/incidents/abcdef01234/deploy", "/incidents/ABCDEF012345/deploy",
+                 f"/incidents/{iid}", "/incidents", f"/incidents/{iid}/audit", f"/incidents/{iid}/mattermost", f"/incidents/{iid}/deploy\n"):
+        assert not deploy_route("POST", path), path
+
+
+def test_deploy_token_alone_still_needs_approval_and_a_clean_audit(api, r):
+    bare, dt = TestClient(api.app), {"X-Deploy-Token": "d" * 40}
+    incident_id = awaiting_verification(api, r)
+    assert bare.post(f"/incidents/{incident_id}/deploy", json={"actor": "x"}, headers=dt).status_code == 409
+    incident_id = approved(api, r)
+    hkey = f"incident:{incident_id}:history"
+    first = r.lindex(hkey, 0)
+    r.lset(hkey, 0, first.replace('"to": "', '"to": "x', 1) if '"to": "' in first else first + " ")
+    res = bare.post(f"/incidents/{incident_id}/deploy", json={"actor": "x"}, headers=dt)
+    assert res.status_code == 409 and "감사 로그 검증 실패" in res.json()["detail"]
+    assert IncidentStore(r).state(incident_id) == State.APPROVED
+
+
 def test_deploy_token_must_differ_from_api_token(r):
     with pytest.raises(RuntimeError, match="DEPLOY_TOKEN"):
         create_app(r, token=TOKEN, deploy_token=TOKEN, audit_secret=AUDIT)

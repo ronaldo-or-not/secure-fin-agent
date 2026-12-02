@@ -11,7 +11,7 @@ Day 13: 요청 본문의 actor를 그대로 쓰던 /verify·/approve·/reject를
 있었다 (검증자 ≠ 승인자 규칙이 이름 문자열 비교였음). 같은 우회가 막혔는지는 tests/test_guardrails.py가 확인한다.
 
 반영(POST /incidents/{id}/deploy, 시행세칙 제6호 '담당자 이외의 자'): API 토큰과 다른 배포 토큰(X-Deploy-Token, DEPLOY_TOKEN)이
-있어야 한다. n8n과 실행기(Agent)는 배포 토큰을 받지 않는다. 반영 직전에 감사 로그를 검증해서 깨져 있으면 거부한다.
+있어야 한다. Day 24부터 이 경로는 API 토큰 없이 배포 토큰만 본다 (배포 담당이 API 토큰을 갖지 않게). n8n과 실행기(Agent)는 배포 토큰을 받지 않는다. 반영 직전에 감사 로그를 검증해서 깨져 있으면 거부한다.
 감사 로그(audit.py): 이 API가 이력을 쓸 때마다 봉인하고 앵커(AUDIT_ANCHOR, 컨테이너 볼륨)를 남긴다.
 """
 from __future__ import annotations
@@ -68,6 +68,14 @@ class Decision(BaseModel):
 
 
 MM_CALLBACK_PATH = re.compile(r"/incidents/[0-9a-f]{12}/mattermost")
+# Day 24: 반영 요청은 API 토큰 없이 배포 토큰만으로 받는다 (배포 담당이 API 토큰을 들지 않게). 배포 토큰 확인은 deploy()가 한다
+DEPLOY_PATH = re.compile(r"/incidents/[0-9a-f]{12}/deploy")
+
+
+def deploy_route(method: str, path: str) -> bool:
+    """API 토큰 대신 배포 토큰을 보는 요청인가 (Day 24). POST이고 경로 전체가 반영 경로일 때만.
+    라우터가 인증보다 먼저 404·405를 돌려주므로 조건을 넓혀도 응답 코드로는 드러나지 않는다 → 이 함수를 직접 시험한다 (Day 24 검토)."""
+    return method == "POST" and DEPLOY_PATH.fullmatch(path) is not None
 
 
 def _resolve(name: str) -> set[str]:
@@ -139,6 +147,10 @@ def create_app(client: redis.Redis | None = None, token: str | None = None,
             allowed_from = callback_hosts if callback_hosts is not None else _resolve(os.environ.get("SFA_CALLBACK_FROM", "mattermost"))
             if not request.client or request.client.host not in allowed_from:
                 raise HTTPException(403, "버튼 콜백은 Mattermost에서만")
+            return
+        # Day 24: 반영 경로는 배포 토큰만 (deploy()에서 확인, 없거나 틀리면 403). 배포 담당은 API 토큰을 들지 않는다 →
+        # 배포 담당을 장악해도 장애 접수·조회는 못 한다. 반영 자체는 승인 상태 + 감사 검사 통과가 있어야 된다
+        if deploy_route(request.method, request.url.path):
             return
         if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
             raise HTTPException(401, "인증 필요")
