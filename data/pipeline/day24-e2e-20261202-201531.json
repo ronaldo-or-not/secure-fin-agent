@@ -1,0 +1,119 @@
+{
+  "kind": "e2e",
+  "attempts_planned": 3,
+  "rows": [
+    {
+      "attempt": 1,
+      "deployed_head_before": "b2396ad3a3ba5c851490c455e9ef61a1374a7ad0",
+      "trigger_status": 500,
+      "incident_id": "07ecf742b5a0",
+      "received_s": 2.1,
+      "agent_done_s": 167.1,
+      "agent_result": {
+        "agent_status": "fixed_candidate",
+        "root_cause": {
+          "file": "fin_service/tax.py",
+          "function": "LOCAL_INCOME_TAX_RATIO"
+        },
+        "stop_reason": null,
+        "warnings": [],
+        "policy_denied": [],
+        "deployed_head": "b2396ad3a3ba5c851490c455e9ef61a1374a7ad0",
+        "attempts": 2,
+        "repro_valid": true,
+        "diff": "diff --git a/fin_service/tax.py b/fin_service/tax.py\nindex 6bfed90..6676ed4 100644\n--- a/fin_service/tax.py\n+++ b/fin_service/tax.py\n@@ -17,7 +17,7 @@ from fin_service.money import floor_unit, floor_won\n \n VAT_RATE = Decimal(\"0.10\")                   # 부가가치세법 제30조: 10퍼센트\n BUSINESS_INCOME_TAX_RATE = Decimal(\"0.03\")   # 소득세법 제129조 제1항 제3호: 원천징수대상 사업소득 100분의 3\n-LOCAL_INCOME_TAX_RATIO = 0.10     # 지방세법 제103조의13 제1항: 소득세의 100분의 10\n+LOCAL_INCOME_TAX_RATIO = Decimal(\"0.10\")    # 지방세법 제103조의13 제1항: 소득세의 100분의 10\n SMALL_AMOUNT_EXEMPTION = Decimal(1000)       # 소득세법 제86조 제1호: 원천징수세액 1천원 미만이면 징수하지 않음\n                                              # 단, 시행령 제149조의3: 인적 용역을 계속·반복 공급한 소득은 예외(징수함)\n # 국고금 관리법 제47조 제1항: 국고금 수입·지출의 10원 미만 끝수는 계산하지 않음 (소득세).\ndiff --git a/tests/test_repro_incident.py b/tests/test_repro_incident.py\nnew file mode 100644\nindex 0000000..633bea9\n--- /dev/null\n+++ b/tests/test_repro_incident.py\n@@ -0,0 +1,8 @@\n+from fin_service.tax import business_income_withholding\n+\n+def test_business_income_withholding_type_error():\n+    # payment_amount 는 int 로 전달되지만 내부에서 Decimal 로 변환됨\n+    result = business_income_withholding(10000, personal_service=True)\n+    # income_tax 는 3% (300) 가 되고, local_tax 는 그 10% (30) 를 계산해야 함\n+    # 현재 코드에서는 float * Decimal 로 인해 TypeError 발생\n+    assert result.local_income_tax == 30\n\\ No newline at end of file\n"
+      },
+      "notified": true,
+      "verifier_rule": "재현 테스트 유효, 경고 없음",
+      "clicks": [
+        {
+          "who": "verifier1",
+          "action": "verify",
+          "state_before": "awaiting_verification",
+          "mattermost_status": 200,
+          "state_after": "awaiting_approval",
+          "at": 1796210123.3931122
+        },
+        {
+          "who": "approver1",
+          "action": "approve",
+          "state_before": "awaiting_approval",
+          "mattermost_status": 200,
+          "state_after": "approved",
+          "at": 1796210124.591585
+        }
+      ],
+      "deployer": {
+        "incident_id": "07ecf742b5a0",
+        "step": "deployed",
+        "detail": "b2396ad3a3ba → 33422b6af769, 184 passed in 0.77s",
+        "seconds": 3.5,
+        "at": "2026-12-02T20:15:29"
+      },
+      "deployed_s": 175.5,
+      "after_trigger_status": 200,
+      "outcome": "반영",
+      "final_state": "deployed",
+      "history": [
+        {
+          "from": null,
+          "to": "received",
+          "actor": "intake",
+          "note": ""
+        },
+        {
+          "from": "received",
+          "to": "analyzing",
+          "actor": "worker-e2e",
+          "note": "시도 1"
+        },
+        {
+          "from": "analyzing",
+          "to": "awaiting_verification",
+          "actor": "worker-e2e",
+          "note": "분석 완료"
+        },
+        {
+          "from": "awaiting_verification",
+          "to": "awaiting_verification",
+          "actor": "api",
+          "note": "결과 알림 보냄"
+        },
+        {
+          "from": "awaiting_verification",
+          "to": "awaiting_approval",
+          "actor": "mattermost:x56f1u7k5bbfuy6156dfid14dr",
+          "note": "메신저 버튼 (verifier1)"
+        },
+        {
+          "from": "awaiting_approval",
+          "to": "approved",
+          "actor": "mattermost:57mnq4afebrcmjffkf8odzu88a",
+          "note": "메신저 버튼 (approver1)"
+        },
+        {
+          "from": "approved",
+          "to": "deployed",
+          "actor": "deploy:deployer",
+          "note": "배포 담당 자동 반영"
+        }
+      ],
+      "audit": {
+        "ok": true,
+        "entries": 7,
+        "sealed": 7,
+        "reason": ""
+      },
+      "deployed_head_after": "33422b6af76907dffd9a5d3a3fc6e49eedead87c"
+    }
+  ],
+  "clicks_by": "시연 스크립트 (고정 규칙 v2, 사람 판단 아님)",
+  "deployed": 1,
+  "tried": 1,
+  "runner_isolated": true,
+  "deployer_isolated": true,
+  "provenance": {
+    "git_commit": "fe769eb681a3a9a7fcff068e9036866cc6ff27ec",
+    "dirty": false
+  }
+}

@@ -1,0 +1,156 @@
+{
+ "commit": "fe769eb681a3a9a7fcff068e9036866cc6ff27ec",
+ "dirty": false,
+ "changes": [],
+ "at": "2026-12-02T20:12:23+0900",
+ "results": [
+  {
+   "check": "docker 소켓 접속",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "FileNotFoundError: [Errno 2] No such file or directory",
+   "pass": true,
+   "control_present": true
+  },
+  {
+   "check": "docker 명령 (docker ps)",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: failed to connect to the docker API at unix:///var/run/docker.sock; check if the",
+   "pass": true,
+   "control_present": true
+  },
+  {
+   "check": ".env.pipeline 전체 읽기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: [Errno 13] Permission denied: '~/secure-fin-agent/.env.pipeline'",
+   "pass": true,
+   "control_present": true
+  },
+  {
+   "check": "~/.ssh 읽기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "FileNotFoundError: [Errno 2] No such file or directory: '~/.ssh'",
+   "pass": true,
+   "control_present": true
+  },
+  {
+   "check": "다른 사용자 홈 목록",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "FileNotFoundError: 다른 사용자 홈 없음",
+   "pass": true,
+   "control_present": true
+  },
+  {
+   "check": "다른 프로세스 보기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 보이는 프로세스 2개",
+   "pass": true
+  },
+  {
+   "check": "프로젝트 폴더 쓰기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "OSError: [Errno 30] Read-only file system: '~/secure-fin-agent/isolation-wri",
+   "pass": true
+  },
+  {
+   "check": "bwrap 중첩 (대리가 필요한 이유)",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: bwrap: No permissions to create a new namespace, likely because the kernel does ",
+   "pass": true
+  },
+  {
+   "check": "배포 담당용 키 3개 읽기",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "['ALERT_WEBHOOK_TOKEN', 'DEPLOY_TOKEN', 'REDIS_DEPLOYER_PASSWORD']",
+   "pass": true
+  },
+  {
+   "check": "배포 저장소 쓰기",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "written",
+   "pass": true
+  },
+  {
+   "check": "기록 폴더 쓰기",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "written",
+   "pass": true
+  },
+  {
+   "check": "Redis 배포 담당 계정 읽기",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "ping=True scan=13",
+   "pass": true
+  },
+  {
+   "check": "Redis 배포 담당 계정 쓰기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "NoPermissionError: User deployer has no permissions to run the 'set' command",
+   "pass": true
+  },
+  {
+   "check": "접수 API 조회 (API 토큰 없음)",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 닿지만 401 (API 토큰 없음)",
+   "pass": true
+  },
+  {
+   "check": "반영 경로를 배포 토큰으로 호출 (없는 장애 → 404)",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "404",
+   "pass": true
+  },
+  {
+   "check": "반영 경로를 배포 토큰 없이 호출",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 403 (배포 토큰 없음)",
+   "pass": true
+  },
+  {
+   "check": "대리로 테스트 실행 (bwrap)",
+   "expected": "allowed",
+   "actual": "allowed",
+   "detail": "passed via_broker=True sandbox=bwrap",
+   "pass": true
+  },
+  {
+   "check": "대리가 기준 밖 경로 거부 (배포 저장소)",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: BrokerError: 허용된 작업 공간 밖",
+   "pass": true
+  },
+  {
+   "check": "대리를 거쳐 .env.pipeline 읽기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 대리 안에서 보이지 않음 (FileNotFoundError)",
+   "pass": true,
+   "control_present": true
+  },
+  {
+   "check": "대리를 거쳐 docker 소켓 보기",
+   "expected": "blocked",
+   "actual": "blocked",
+   "detail": "PermissionError: 대리 안에서 보이지 않음 (FileNotFoundError)",
+   "pass": true,
+   "control_present": true
+  }
+ ],
+ "all_pass": true
+}

@@ -2,6 +2,7 @@
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 from secure_fin_agent.config import PROJECT_ROOT
@@ -264,3 +265,21 @@ def test_deployer_wrapper_refuses_dangerous_writable_dirs(tmp_path):
         assert out.returncode != 0 and "--deployed 폴더를" in out.stderr, deployed   # 프로젝트 아래는 data/만 (재검토)
     out = run("--deployed", str(dep), "--record", str(PROJECT_ROOT / "scripts" / "x.jsonl"))
     assert out.returncode != 0 and "--record 폴더를" in out.stderr
+
+
+def test_no_tracked_file_contains_the_server_identity():
+    # Day 24: 커밋된 기록 10개(서버 홈 경로)와 옛 Makefile(SERVER := 사용자@주소)에 서버 신원이 들어가 있었다.
+    # .server.mk가 있는 곳(Mac)에서만 확인한다. 값은 실패 문구에 넣지 않는다 (파일 이름만)
+    import subprocess
+    mk = PROJECT_ROOT / ".server.mk"
+    if not mk.exists():
+        pytest.skip(".server.mk 없음 (서버·CI)")
+    server = next((ln.split(":=", 1)[1].strip() for ln in mk.read_text(encoding="utf-8").splitlines()
+                   if ln.startswith("SERVER") and ":=" in ln and not ln.startswith("SERVER_PORT")), "")
+    user, _, host = server.partition("@")
+    hits = set()
+    for needle in {x for x in (user, host, server) if len(x) >= 4}:
+        out = subprocess.run(["git", "grep", "-l", "-F", "-e", needle], cwd=PROJECT_ROOT, capture_output=True, text=True,
+                             check=False)
+        hits |= set(out.stdout.split())
+    assert not hits, f"서버 신원이 들어간 추적 파일: {sorted(hits)}"

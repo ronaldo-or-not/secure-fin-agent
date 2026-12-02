@@ -662,3 +662,27 @@ def test_day23_followup_matches_lists_and_doc():
     assert re.search(r"<!-- day23:begin -->(.*?)<!-- day23:end -->", doc).group(1) == want
     gaps = sum(v["reasons"][v["mutants"][n]]["verdict"] == "gap" for n in g["survivors"])
     assert f"남은 공백 {gaps - len(fu['rerun_killed'])}개" in doc
+
+
+def test_day24_deployer_isolation_records_match_docs():
+    # Day 24: 배포 담당 격리 점검(20가지, 커밋된 코드, 대조 포함)과 격리된 끝까지 시연. 문서 숫자는 기록에서
+    import re
+    base = PROJECT_ROOT / "data" / "pipeline"
+    (iso,) = [json.loads(f.read_text(encoding="utf-8")) for f in (base / "day24").glob("deployer-isolation-*.json")]
+    assert iso["all_pass"] and not iso["dirty"] and iso["commit"].startswith("fe769eb")
+    assert all(r["pass"] for r in iso["results"]) and all(r.get("control_present", True) for r in iso["results"])
+    n = len(iso["results"])
+    week3 = (PROJECT_ROOT / "docs" / "week3.md").read_text(encoding="utf-8")
+    runbook = (PROJECT_ROOT / "docs" / "demo-runbook.md").read_text(encoding="utf-8")
+    challenges = (PROJECT_ROOT / "docs" / "challenges.md").read_text(encoding="utf-8")
+    assert f"격리 안에서 시도 {n}가지 모두 기대대로" in week3 and f"`all_pass True` ({n}가지)" in runbook
+    assert f"격리 안 시도 {n}가지가 모두 기대대로" in challenges
+    (e2e,) = [json.loads(f.read_text(encoding="utf-8")) for f in base.glob("day24-e2e-*.json")]
+    assert e2e["runner_isolated"] and e2e["deployer_isolated"] and e2e["attempts_planned"] == 3
+    (row,) = e2e["rows"]
+    assert row["outcome"] == "반영" and row["deployer"]["step"] == "deployed" and row["after_trigger_status"] == 200
+    assert row["history"][-1]["actor"] == "deploy:deployer" and row["audit"]["ok"]
+    sentence = (f"첫 시도에서 반영. Agent 결과 {row['agent_done_s']}초, 반영 {row['deployed_s']}초, "
+                f"감사 이력 {row['audit']['entries']}개 모두 봉인")
+    assert row["audit"]["entries"] == row["audit"]["sealed"] and sentence in week3
+    assert re.search(r"day24-e2e-\d{8}-\d{6}\.json`, 커밋 fe769eb", week3)
