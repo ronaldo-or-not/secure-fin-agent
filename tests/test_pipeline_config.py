@@ -250,10 +250,20 @@ def test_deployer_wrapper_refuses_dangerous_writable_dirs(tmp_path):
     wrapper = PROJECT_ROOT / "scripts" / "run_deployer_isolated.sh"
     dep = tmp_path / "dep"
     dep.mkdir()
-    home = Path(os.path.expanduser("~"))
+    # 래퍼는 프로젝트가 홈 아래에 있어야 시작한다. 홈 밖에 내려받은 복제본(예: /tmp)에서도 경로 검사를 시험하도록
+    # 그때는 프로젝트의 상위 폴더를 홈으로 넘긴다 (2026-12-02: 새 복제본에서 이 테스트가 홈 검사에 먼저 걸려 실패)
+    real_home = Path(os.path.expanduser("~")).resolve()
+    root = PROJECT_ROOT.resolve()
+    home = real_home if root.is_relative_to(real_home) else root.parent
+    env = {**os.environ, "HOME": str(home)}
 
-    def run(*args):
-        return subprocess.run(["bash", str(wrapper), *args], capture_output=True, text=True, timeout=60, check=False)
+    def run(*args, env=env):
+        return subprocess.run(["bash", str(wrapper), *args], capture_output=True, text=True, timeout=60, check=False, env=env)
+
+    outside = tmp_path / "other-home"
+    outside.mkdir()
+    out = run("--deployed", str(dep), "--record", str(tmp_path / "r" / "x.jsonl"), env={**os.environ, "HOME": str(outside)})
+    assert out.returncode != 0 and "프로젝트가 홈 아래에 있어야 함" in out.stderr
 
     for rec in (home / "x.jsonl", home / ".ssh" / "x.jsonl", PROJECT_ROOT / "x.jsonl", Path("/x.jsonl"), PROJECT_ROOT.parent / "x.jsonl"):
         if not rec.parent.exists():
