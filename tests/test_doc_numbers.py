@@ -104,10 +104,27 @@ MEASURED_BY_RUN = {"mac-before": MEASURED_SOURCES_COMMIT, "linux-after": MEASURE
 STALE_MARK = "<!-- guards:stale -->"
 
 
+COMMIT_MAP_PATH = PROJECT_ROOT / "docs" / "commit-map.tsv"
+
+
+def commit_map() -> dict[str, str]:
+    """2026-12-02 이력 재작성 전 커밋 → 지금 커밋. 기록·문서의 해시는 측정 당시 값이라 git으로 찾을 때는 이 표를 거친다."""
+    rows = [ln.split("\t") for ln in COMMIT_MAP_PATH.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    return {old: new for old, new in rows}
+
+
+def current_commit(cited: str) -> str:
+    """인용된 해시(7자 이상 앞부분)를 지금 이력의 커밋으로. 재작성 뒤에 만든 커밋이면 입력값을 그대로 반환한다."""
+    hits = [new for old, new in commit_map().items() if old.startswith(cited)]
+    assert len(hits) <= 1, f"{cited}: 대응표에서 둘 이상과 맞음"
+    return hits[0] if hits else cited
+
+
 def _sha_at(commit: str, path: str) -> str:
     import hashlib
     import subprocess
-    blob = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=mg.PROJECT_ROOT, capture_output=True, check=True).stdout
+    blob = subprocess.run(["git", "show", f"{current_commit(commit)}:{path}"], cwd=mg.PROJECT_ROOT, capture_output=True,
+                          check=True).stdout
     return hashlib.sha256(blob).hexdigest()
 
 
@@ -686,3 +703,34 @@ def test_day24_deployer_isolation_records_match_docs():
                 f"감사 이력 {row['audit']['entries']}개 모두 봉인")
     assert row["audit"]["entries"] == row["audit"]["sealed"] and sentence in week3
     assert re.search(r"day24-e2e-\d{8}-\d{6}\.json`, 커밋 fe769eb", week3)
+
+
+def test_commit_map_resolves_every_cited_commit():
+    # 2026-12-02 이력 재작성: 기록·문서의 커밋 해시는 측정 당시 값을 유지한다. 대응표가 모든 인용을 지금 커밋으로 이어야 한다
+    import re
+    import subprocess
+
+    def exists(rev: str) -> bool:
+        return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=PROJECT_ROOT, capture_output=True,
+                              check=False).returncode == 0
+
+    m = commit_map()
+    assert len(set(m.values())) == len(m)
+    history = subprocess.run(["git", "rev-list", "--reverse", "HEAD"], cwd=PROJECT_ROOT, capture_output=True, text=True,
+                             check=True).stdout.split()
+    assert history[:len(m)] == list(m.values())          # 재작성된 커밋이 지금 이력의 앞부분과 순서대로 같다
+    files = subprocess.run(["git", "ls-files", "data", "eval", "docs", "tests"], cwd=PROJECT_ROOT, capture_output=True,
+                           text=True, check=True).stdout.split()
+    pat = re.compile(r"(?:\"(?:git_)?commit(?:_full)?\"|code_commit|HEAD|커밋|commit)[\": =`(]*([0-9a-f]{7,40})(?![0-9a-f])")
+    cited = set()
+    for f in files:
+        try:
+            cited |= set(pat.findall((PROJECT_ROOT / f).read_text(encoding="utf-8")))
+        except (UnicodeDecodeError, IsADirectoryError):
+            continue
+    cited |= {MEASURED_SOURCES_COMMIT, *MEASURED_BY_RUN.values()}
+    assert len(cited) >= 30
+    missing = sorted(h for h in cited if not exists(current_commit(h)))
+    assert not missing, f"지금 이력에서 찾을 수 없는 인용 커밋: {missing}"
+    week3 = (PROJECT_ROOT / "docs" / "week3.md").read_text(encoding="utf-8")
+    assert f"커밋 {len(m)}개의 해시가 모두 바뀌었다" in week3
